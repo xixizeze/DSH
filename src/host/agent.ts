@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { MAX_AGENT_TURNS, MAX_PERSONA_CHARS, type AgentState, type AgentTurn, type ReasoningOptions } from '../shared/contract'
+import { MAX_PERSONA_CHARS, type AgentState, type AgentTurn, type ReasoningOptions } from '../shared/contract'
+import { AgentWorkspace } from './agent-workspace'
+import { estimateTokens } from './retrieval'
 
 interface TextBlock {
   type: 'text'
@@ -60,49 +59,35 @@ const clockTool: ToolSchema = {
 }
 const maxReplyChars = 6000
 
-export function createAgent(llm: LlmService) {
-  const file = process.env.DSH_VOICE_PET_AGENT_PATH
-    || join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'dsh-voice-pet', 'agent.json')
-  let persona = loadPersona(file)
-  const turns: AgentTurn[] = []
-  const turnIds = new Map<string, AgentTurn>()
-
+export function createAgent(llm: LlmService, workspace = new AgentWorkspace()) {
   return {
     async state(): Promise<AgentState> {
-      return { persona: await persona, turns: turns.slice() }
+      await workspace.ready
+      return { persona: workspace.active.persona, turns: workspace.active.turns.slice(-100) }
     },
     async save(prompt: string): Promise<void> {
-      await savePersona(file, prompt)
-      persona = Promise.resolve(prompt)
-      turns.length = 0
-      turnIds.clear()
+      await workspace.ready
+      if (prompt.length > MAX_PERSONA_CHARS) throw new Error('人格过长。')
+      await workspace.clearConversation()
+      workspace.active.persona = prompt
+      await workspace.save()
     },
-    reset(): void {
-      turns.length = 0
-      turnIds.clear()
+    async reset(): Promise<void> {
+      await workspace.clearConversation()
+      await workspace.save()
     },
-    remember(turn: AgentTurn, id = ''): AgentTurn[] {
-      const existing = id ? turnIds.get(id) : undefined
-      if (existing) Object.assign(existing, turn)
-      else {
-        turns.push(turn)
-        if (id) turnIds.set(id, turn)
-        if (turns.length > MAX_AGENT_TURNS) {
-          const removed = turns.shift()
-          for (const [key, value] of turnIds) if (value === removed) turnIds.delete(key)
-        }
-      }
-      return turns.slice()
-    },
-    interrupt(id: string): boolean {
-      const turn = turnIds.get(id)
-      if (!turn) return false
-      turn.interrupted = true
-      return true
-    },
+    remember(turn: AgentTurn, id = '') { return workspace.remember(turn, id) },
+    interrupt(id: string) { return workspace.interrupt(id) },
     async reply(provider: string, model: string, transcript: string, signal: AbortSignal, reasoningEffort?: string, onText?: (delta: string) => Promise<void>) {
-      const prompt = await persona
-      const messages: LlmMessage[] = turns.flatMap((turn): LlmMessage[] => [
+      await workspace.ready
+      signal.throwIfAborted()
+      const active = workspace.active
+      const prompt = active.persona
+      const systemBase = [prompt || defaultInstruction, voiceInstruction,
+        '当前本机日期：' + new Intl.DateTimeFormat('zh-CN', { dateStyle: 'full' }).format(new Date()),
+        ...(active.turns.some((turn) => turn.interrupted) ? [interruptionInstruction] : [])].join('\n\n')
+      const context = workspace.context(transcript, estimateTokens(systemBase))
+      const messages: LlmMessage[] = context.turns.flatMap((turn): LlmMessage[] => [
         { role: 'user', content: text(turn.transcript) },
         {
           role: 'assistant', id: randomUUID(), content: text(turn.interrupted
@@ -113,12 +98,15 @@ export function createAgent(llm: LlmService) {
       ])
       messages.push({ role: 'user', content: text(transcript) })
       const options = {
-        provider, model, system: [prompt || defaultInstruction, voiceInstruction,
-          ...(turns.some((turn) => turn.interrupted) ? [interruptionInstruction] : [])].join('\n\n'),
-        messages, maxTokens: 1400, signal,
+        provider, model, system: systemBase + (context.supplement ? '\n\n' + context.supplement : ''),
+        messages, maxTokens: context.maxTokens, signal,
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       }
-      const first = await readReply(llm.stream({ ...options, tools: [clockTool] }), signal, onText)
+      const emit = async (delta: string) => {
+        active.usage.output += estimateTokens(delta)
+        await onText?.(delta)
+      }
+      const first = await readReply(llm.stream({ ...options, tools: [clockTool] }), signal, emit)
       if (first.reason !== 'tool-calls') {
         return { reply: requireText(first.text), usedClock: false }
       }
@@ -137,7 +125,7 @@ export function createAgent(llm: LlmService) {
         role: 'tool', id: randomUUID(), toolCallId: call.id, isError: false,
         source: { kind: 'tool', callId: call.id }, content: text(currentTime),
       })
-      const final = await readReply(llm.stream(options), signal, onText)
+      const final = await readReply(llm.stream(options), signal, emit)
       if (final.reason === 'tool-calls') throw new Error('Agent tool budget exceeded')
       return { reply: requireText(first.text + final.text), usedClock: true }
     },
@@ -191,26 +179,3 @@ function emptyArguments(value: string): boolean {
   }
 }
 
-async function loadPersona(file: string): Promise<string> {
-  try {
-    const saved: unknown = JSON.parse(await readFile(file, 'utf8'))
-    if (saved && typeof saved === 'object' && 'persona' in saved && typeof saved.persona === 'string') {
-      return saved.persona.slice(0, MAX_PERSONA_CHARS)
-    }
-  } catch {
-    // A fresh installation can use the default persona immediately.
-  }
-  return ''
-}
-
-async function savePersona(file: string, persona: string): Promise<void> {
-  const temporary = file + '.' + randomUUID() + '.tmp'
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(temporary, JSON.stringify({ persona }) + '\n', { encoding: 'utf8', flag: 'wx' })
-  try {
-    await rename(temporary, file)
-  } catch (error) {
-    await unlink(temporary).catch(() => {})
-    throw error
-  }
-}

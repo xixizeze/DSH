@@ -69,7 +69,7 @@ export function createStreamingAsrRoutes() {
   }, 3000)
   reap.unref()
   return {
-    ready, routes: [{ path: STREAM_ASR_PATH, handler }],
+    ready, active: () => !!session, routes: [{ path: STREAM_ASR_PATH, handler }],
     dispose() { lifecycle.abort(); clearInterval(reap); session = undefined; worker.stop() },
   }
 }

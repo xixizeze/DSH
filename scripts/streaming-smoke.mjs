@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
+import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { join, dirname, resolve } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
 import { build } from 'esbuild'
 
 async function source(path) {
@@ -48,6 +48,9 @@ assert.equal(starts, 1)
 assert.equal(ends, 1)
 assert.deepEqual(frames.map((pcm) => new DataView(pcm).getUint32(0)), Array.from({ length: 16 }, (_, i) => i + 4))
 
+const temp = await mkdtemp(join(tmpdir(), 'dsh-stream-test-'))
+const priorAgentPath = process.env.DSH_VOICE_PET_AGENT_PATH
+process.env.DSH_VOICE_PET_AGENT_PATH = join(temp, 'agent.json')
 const host = await import('../dist/host.js')
 const routes = new Map()
 let dispose
@@ -126,6 +129,11 @@ try {
   const audio = (await stream.next()).value
   assert.equal(audio.type, 'audio')
   assert.equal(generatedAll, false, 'First audio must arrive before LLM completion')
+  const busySwitch = await fetch(base + '/voice-pet/v1/workspace', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Pet-Request': 'workspace' },
+    body: JSON.stringify({ action: 'create-agent', name: 'Cannot switch mid-turn' }),
+  })
+  assert.equal(busySwitch.status, 409)
   assert.equal(Buffer.from(audio.audio, 'base64').toString('ascii', 0, 4), 'RIFF')
   release.resolve()
   const rest = []
@@ -226,6 +234,30 @@ try {
   await collect('开启新话题')
   assert.equal(requests.at(-1).messages.length, 1, 'Reset must remove interrupted context')
   console.log('Interruption context passed: original question → pause → resume, late playback cancel, draft isolation, disconnect and reset.')
+  const workspaceUrl = base + '/voice-pet/v1/workspace'
+  const workspaceBefore = await (await fetch(workspaceUrl)).json()
+  const oldAgentId = workspaceBefore.activeId
+  const createAgent = await fetch(workspaceUrl, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Pet-Request': 'workspace' },
+    body: JSON.stringify({ action: 'create-agent', name: '独立 B', agentId: oldAgentId }),
+  })
+  assert.equal(createAgent.status, 200)
+  const independent = await createAgent.json()
+  assert.notEqual(independent.activeId, oldAgentId)
+  const beforeStale = calls
+  assert.equal((await send('过期 A 请求', '&agentId=' + oldAgentId)).status, 412)
+  assert.equal(calls, beforeStale)
+  await collect('B 的问题', '&agentId=' + independent.activeId)
+  assert.equal(requests.at(-1).messages.length, 1, 'Agent B must not receive Agent A conversation')
+  assert.equal(requests.at(-1).messages[0].content[0].text, 'B 的问题')
+  const callsBeforeCommands = calls
+  await collect('压缩上下文', '&agentId=' + independent.activeId)
+  await collect('沉淀记忆', '&agentId=' + independent.activeId)
+  assert.equal(calls, callsBeforeCommands, 'Explicit maintenance commands must not require extra LLM calls')
+  const forbiddenWorkspace = await fetch(workspaceUrl, { method: 'POST', headers: { Origin: 'https://example.org' } })
+  assert.equal(forbiddenWorkspace.status, 403)
+  assert.equal((await fetch(workspaceUrl, { method: 'POST' })).status, 415)
+  console.log('Workspace HTTP passed: busy/stale-agent protection, context isolation and local voice maintenance commands.')
 
   if (process.argv.includes('--speech')) {
     assert.equal(catalog.speech.streamingAsr, true, 'Install online ASR before native test')
@@ -274,4 +306,8 @@ try {
   globalThis.fetch = nativeFetch
   server.closeAllConnections()
   await new Promise((resolve) => server.close(resolve))
+  if (priorAgentPath === undefined) delete process.env.DSH_VOICE_PET_AGENT_PATH
+  else process.env.DSH_VOICE_PET_AGENT_PATH = priorAgentPath
+  assert.equal(dirname(temp), resolve(tmpdir()))
+  await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }

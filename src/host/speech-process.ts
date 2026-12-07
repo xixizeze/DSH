@@ -1,6 +1,7 @@
+import { nodeExecutable } from './node-runtime'
 import { fork, type ChildProcess } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import files from './model-files.json'
 import { speechModelRoot, type CudaWorker, type SpeechCuda } from './speech-cuda'
@@ -103,15 +104,7 @@ export class SpeechProcess {
   }
 
   private nodeExecutable(): string {
-    if (!process.versions.electron) return process.execPath
-    // Electron 的 V8 沙箱限制原生 TTS 返回外部音频缓冲区。
-    try {
-      const node = readFileSync(join(this.root, 'node-runtime.txt'), 'utf8').trim()
-      if (isAbsolute(node) && existsSync(node)) return node
-    } catch {
-      // 没有运行安装脚本时，尝试从 PATH 找到标准 Node.js。
-    }
-    return process.platform === 'win32' ? 'node.exe' : 'node'
+    return nodeExecutable(this.root)
   }
 
   private start(cuda?: CudaWorker): ChildProcess {

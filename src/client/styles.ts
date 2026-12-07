@@ -78,4 +78,21 @@ export const styles = `
 @media (max-width: 900px) { .dvp-layout { grid-template-columns: minmax(0, 1.15fr) minmax(250px, 1fr); } .dvp-card { padding: 15px; } }
 @media (max-width: 720px) { .dvp-layout { grid-template-columns: minmax(0, 1fr); } .dvp-shell { padding-top: 22px; } }
 @media (prefers-reduced-motion: reduce) { .dvp-mic { animation: none !important; } }
+
+.dvp-workspace { margin: 12px 0 18px; }
+.dvp-workspace-top { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.dvp-workspace-top > label { flex: 1; min-width: 180px; }
+.dvp-window { flex: 2; display: grid; gap: 5px; font-size: 12px; min-width: 200px; }
+.dvp-window progress { width: 100%; accent-color: var(--teal); }
+.dvp-workspace-tabs, .dvp-workspace-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.dvp-workspace-row input { flex: 1; min-width: 160px; }
+.dvp-workspace form { display: grid; gap: 10px; margin: 12px 0; }
+.dvp-workspace textarea { width: 100%; box-sizing: border-box; }
+.dvp-workspace button[aria-pressed="true"] { background: var(--teal); color: white; }
+.dvp-library-mounts { display: flex; flex-wrap: wrap; gap: 12px; }
+.dvp-file-list > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.dvp-file-list span { flex: 1; font-size: 12px; }
+.dvp-memory { display: grid; gap: 8px; margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.dvp-summary { white-space: pre-wrap; word-break: break-word; max-height: 250px; overflow: auto; font-size: 12px; }
+.dvp-workspace .dvp-small-actions select { width: auto; max-width: 220px; }
 `

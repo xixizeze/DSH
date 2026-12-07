@@ -1,3 +1,5 @@
+import { AgentWorkspace } from './agent-workspace'
+import { createWorkspaceRoutes } from './workspace-routes'
 import { StreamingSpeech, writeEvent } from './streaming-output'
 import { createStreamingAsrRoutes } from './streaming-asr-routes'
 import {
@@ -30,11 +32,14 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   const online = createStreamingAsrRoutes()
   let recognizing = false
   let currentTurn: { id: string; controller: AbortController } | undefined
-  const agent = createAgent(llm)
+  const workspace = new AgentWorkspace()
+  const agent = createAgent(llm, workspace)
   const lifecycle = new AbortController()
   let cachedDraft: { key: string; at: number; answer: { reply: string; usedClock: boolean } } | undefined
   let busy = false
   let settingAgent = false
+  const management = createWorkspaceRoutes(workspace, () => busy || settingAgent || recognizing || online.active(),
+    (value) => { settingAgent = value; cachedDraft = undefined })
 
   const accelerationStatus: RouteHandler = async (request, response) => {
     const installing = request.method === 'POST'
@@ -54,6 +59,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   const catalog: RouteHandler = async (request, response) => {
     if (!acceptLocal(request, response, 'GET')) return
     try {
+      await workspace.ready
       const providers = getProviders(llm)
       const requested = query(request).get('provider') || ''
       let provider = providers.find((entry) => entry.id === requested)
@@ -83,6 +89,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         speechReady: localAsr && localTts,
         speech: { localAsr, localTts, streamingAsr: online.ready(), vadReady: listener.ready(), ...await credentialStatus(credentials()) },
         agent: await agent.state(),
+        agentId: workspace.activeId,
       }
       sendJson(response, 200, body)
     } catch {
@@ -119,6 +126,9 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
 
   const turn: RouteHandler = async (request, response) => {
     if (!acceptLocal(request, response, 'POST')) return
+    try { await workspace.ready } catch (error) { sendJson(response, 503, { error: String(error) }); return }
+    const requestedAgent = query(request).get('agentId')
+    if (requestedAgent && requestedAgent !== workspace.activeId) { sendJson(response, 412, { error: 'Agent 已切换，请重新开始本轮对话。' }); return }
     const streaming = query(request).get('stream') === '1'
     const draft = streaming && query(request).get('draft') === '1'
     let output: StreamingSpeech | undefined
@@ -170,7 +180,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     let partialReply = ''
     const onClose = () => { if (!response.writableEnded) client.abort() }
     response.once('close', onClose)
-    const respond = () => {
+    const respond = async () => {
       if (response.destroyed || client.signal.aborted || lifecycle.signal.aborted) return
       if (result.reply) {
         const { transcript, reply, usedClock } = result
@@ -178,6 +188,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         result.turns = agent.remember({ transcript, reply, usedClock }, turnId)
         remembered = true
       }
+      await workspace.flush().catch((error) => { result.error = '本地会话存储失败：' + String(error) })
       sendJson(response, 200, result)
     }
 
@@ -228,6 +239,13 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       }
 
       accepted = !draft
+      const compactCommand = /^(?:请)?(?:立即|现在)?压缩(?:一下)?(?:上下文|对话)[。！!？?]?$/.test(result.transcript)
+      const memoryCommand = /^(?:请)?(?:沉淀|整理|保存)(?:一下)?(?:当前|本轮)?记忆[。！!？?]?$/.test(result.transcript)
+      let localAnswer: { reply: string; usedClock: boolean } | undefined
+      if (compactCommand || memoryCommand) {
+        if (!draft) await workspace.command({ action: compactCommand ? 'compact' : 'distill' })
+        localAnswer = { reply: compactCommand ? '上下文已压缩，原始对话仍然保留。' : '记忆已整理，可以在记忆面板查看和修改。', usedClock: false }
+      }
       if (streaming) {
         response.writeHead(200, {
           'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store',
@@ -242,18 +260,19 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
           await writeEvent(response, { type: 'audio', audio }, signal)
         })
         stage = 'llm'
-        const draftKey = JSON.stringify([provider, model, reasoningEffort, result.transcript])
+        const draftKey = JSON.stringify([workspace.activeId, workspace.revision, provider, model, reasoningEffort, result.transcript])
         const emit = async (delta: string) => {
           if (!draft) partialReply += delta
           await writeEvent(response, { type: 'text', delta }, signal)
           if (!draft) await output!.push(delta)
         }
         const reuse = !draft && cachedDraft?.key === draftKey && Date.now() - cachedDraft.at < 15_000 ? cachedDraft.answer : undefined
-        const answer = reuse ?? await agent.reply(provider, model, result.transcript, signal, reasoningEffort, emit)
-        if (reuse) await emit(reuse.reply)
+        const answer = localAnswer ?? reuse ?? await agent.reply(provider, model, result.transcript, signal, reasoningEffort, emit)
+        if (localAnswer || reuse) await emit((localAnswer ?? reuse)!.reply)
         if (draft && !answer.usedClock) cachedDraft = { key: draftKey, at: Date.now(), answer }
         result.reply = answer.reply
         result.usedClock = answer.usedClock
+        result.sources = workspace.active.usage.sources
         stage = 'tts'
         if (!draft) await output.finish()
         signal.throwIfAborted()
@@ -262,13 +281,14 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
           result.turns = agent.remember({ transcript: result.transcript, ...answer }, turnId)
           remembered = true
         }
+        await workspace.flush().catch((error) => { result.error = '本地会话存储失败：' + String(error) })
         await writeEvent(response, { type: 'done', result }, signal)
         response.end()
         return
       }
 
       stage = 'llm'
-      const answer = await agent.reply(provider, model, result.transcript, signal, reasoningEffort,
+      const answer = localAnswer ?? await agent.reply(provider, model, result.transcript, signal, reasoningEffort,
         async (delta) => { partialReply += delta })
       result.reply = answer.reply
       result.usedClock = answer.usedClock
@@ -278,7 +298,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         ? await synthesizeDeepSeek(result.reply.slice(0, 320), settings.cloudVoice, key, signal)
         : await speech.run({ operation: 'tts', text: spoken, voice: settings.localVoice }, signal)
       signal.throwIfAborted()
-      respond()
+      await respond()
     } catch (error) {
       if (response.headersSent && streaming) {
         if (!response.destroyed) {
@@ -293,7 +313,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       }
       result.error = timeout.aborted ? '处理超时。请再试一次。'
         : error instanceof DeepSeekSpeechError ? error.message : failure[stage]
-      respond()
+      await respond()
     } finally {
       // Confirmed user input survives cancellation; speculative ASR drafts do not.
       // This synchronous memory update never delays stopping audio or inference.
@@ -397,12 +417,13 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     settingAgent = true
     cachedDraft = undefined
     try {
+      await workspace.ready
       const body = await readJson(request, MAX_PERSONA_CHARS * 6 + 200)
       if (!body || typeof body !== 'object' || !('action' in body)) {
         sendJson(response, 400, { error: 'Agent 设置格式无效。' })
         return
       }
-      if (body.action === 'reset') agent.reset()
+      if (body.action === 'reset') await agent.reset()
       else if (body.action === 'save' && 'persona' in body && typeof body.persona === 'string'
         && body.persona.length <= MAX_PERSONA_CHARS) {
         await agent.save(body.persona.trim())
@@ -410,6 +431,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         sendJson(response, 400, { error: '人格提示词过长或操作无效。' })
         return
       }
+      await workspace.flush()
       sendJson(response, 200, await agent.state())
     } catch {
       sendJson(response, 503, { error: '无法保存 Agent 设置，请重试。' })
@@ -463,6 +485,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       { path: CANCEL_TURN_PATH, handler: cancelTurn },
       ...listener.routes,
       ...online.routes,
+      ...management.routes,
       { path: CREDENTIAL_PATH, handler: credential },
       { path: AGENT_PATH, handler: updateAgent },
     ],
@@ -472,6 +495,8 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       recognizer.stop()
       listener.dispose()
       online.dispose()
+      management.dispose()
+      workspace.dispose()
       acceleration.dispose()
     },
   }

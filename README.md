@@ -14,6 +14,12 @@
 
 在右侧展开「人格提示词」并保存。桌宠会参考当前对话最近 6 轮。要换话题可以点「开启新对话」，已保存的人格仍会使用。
 
+## 多智能体工作区（0.8.0）
+
+对话上方新增「管理智能体、知识库和记忆」。支持独立 Agent 与人格、持久化会话、共享知识库挂载、TXT/MD/CSV/JSON/DOCX/PDF 文件上传和自动索引、可编辑长期记忆、手动/自动上下文压缩，以及窗口占用估算。语音中可直接说“压缩上下文”“沉淀记忆”。
+
+首版采用本地词法检索、规则记忆和抽取式摘要，不依赖额外模型请求；原有流式语音和打断机制保留。扫描 PDF 需要先 OCR。详细操作、路径迁移、容量限制与算法边界见 [工作区使用说明](docs/agent-workspace.md)，实现路线见 [技术方案](docs/agent-workspace-plan.md)。
+
 ## 开发与安装
 
 在 PowerShell 中执行。需要 Node.js 22 或更新版本、npm、Git、支持 `tarfile` 安全过滤的 Python 3.11 或更新版本，以及用于联调的 DSH 桌面版。
@@ -28,7 +34,7 @@ node scripts/streaming-smoke.mjs --speech
 npm pack
 ~~~
 
-`npm pack` 生成本地修复版 `dsh-voice-pet-0.7.2.tgz`。本版保留被打断轮次的用户问题，支持暂停后结合原问题继续回答，流式采集与停播时序不变。本机语音模型只需下载一次，单独保存在 DSH 数据目录。手动录音的两项语音引擎都选云端时只需配置 DeepSeek API Key；连续流式模式需要本机在线 ASR 和随包提供的 VAD。
+`npm pack` 生成本地工作区版 `dsh-voice-pet-0.8.0.tgz`。本版保留被打断轮次的用户问题，支持暂停后结合原问题继续回答，流式采集与停播时序不变。本机语音模型只需下载一次，单独保存在 DSH 数据目录。手动录音的两项语音引擎都选云端时只需配置 DeepSeek API Key；连续流式模式需要本机在线 ASR 和随包提供的 VAD。
 
 克隆仓库后按上面的命令构建。插件已发布到 npm：<https://www.npmjs.com/package/dsh-voice-pet>。在 DSH 插件管理器里搜「语音桌宠」，或执行 `dsh plugin --profile desktop add dsh-voice-pet@0.7.1`，即可按包名安装。
 

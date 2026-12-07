@@ -34,6 +34,7 @@ export async function streamReply(
     asr: options.speech.asr, tts: options.speech.tts, localVoice: String(options.speech.localVoice),
     cloudVoice: options.speech.cloudVoice,
   })
+  if (options.agentId) params.set('agentId', options.agentId)
   if (options.reasoningEffort) params.set('reasoningEffort', options.reasoningEffort)
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(95_000)])
   let response: Response

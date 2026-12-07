@@ -9,7 +9,7 @@ const options = { absWorkingDir: root, bundle: true, logLevel: 'info' }
 await Promise.all([
   build({
     ...options,
-    entryPoints: { host: 'src/host/index.ts', 'speech-worker': 'src/host/speech-worker.ts' },
+    entryPoints: { host: 'src/host/index.ts', 'speech-worker': 'src/host/speech-worker.ts', 'knowledge-worker': 'src/host/knowledge-worker.ts' },
     outdir: 'dist',
     format: 'esm',
     platform: 'node',

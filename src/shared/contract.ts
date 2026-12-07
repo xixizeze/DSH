@@ -1,3 +1,4 @@
+import type { KnowledgeSource } from './workspace'
 export const PANEL_ID = 'dsh-voice-pet'
 export const HEALTH_PATH = '/voice-pet/v1/health'
 export const ACCELERATION_PATH = '/voice-pet/v1/acceleration'
@@ -83,6 +84,7 @@ export interface SpeechAvailability {
 }
 
 export interface ModelCatalog {
+  agentId?: string
   provider: string
   providers: ModelOption[]
   models: ModelOption[]
@@ -104,6 +106,7 @@ export interface AgentState {
 }
 
 export interface VoiceReply extends AgentTurn {
+  sources?: KnowledgeSource[]
   turns?: AgentTurn[]
   audio?: string
   error?: string

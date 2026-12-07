@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-pet",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "Windows 纯软件语音桌宠的 DeepSeek Harness 插件。",
   "license": "MIT",
   "type": "module",
@@ -43,17 +43,22 @@
     "assets/silero_vad.onnx",
     "assets/SILERO-VAD-LICENSE",
     "locale/*.json",
-    "icon.svg"
+    "icon.svg",
+    "dist/knowledge-worker.js",
+    "docs/agent-workspace-plan.md",
+    "docs/agent-workspace.md"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:stream && npm run smoke:continuous",
+    "check": "npm run typecheck && npm run build && npm run smoke && npm run smoke:stream && npm run smoke:continuous && npm run smoke:workspace",
     "prepack": "npm run build",
     "setup:models": "node scripts/setup-models.mjs",
     "smoke:stream": "node scripts/streaming-smoke.mjs",
-    "smoke:continuous": "node scripts/continuous-smoke.mjs"
+    "smoke:continuous": "node scripts/continuous-smoke.mjs",
+    "smoke:workspace": "node scripts/workspace-smoke.mjs",
+    "smoke:ui": "node scripts/workspace-ui-smoke.mjs"
   },
   "dsh": {
     "bundle": {
@@ -72,11 +77,15 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "esbuild": "^0.28.2",
+    "jszip": "^3.10.1",
+    "playwright-core": "^1.65.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "mammoth": "^1.11.0",
+    "pdfjs-dist": "^4.10.38",
     "sherpa-onnx-node": "2.0.3"
   }
 }

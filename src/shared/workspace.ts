@@ -1,0 +1,37 @@
+import type { AgentTurn } from './contract'
+
+export const WORKSPACE_PATH = '/voice-pet/v1/workspace'
+export const KNOWLEDGE_FILE_PATH = '/voice-pet/v1/knowledge-file'
+export interface MemoryEntry {
+  id: string; text: string; kind: 'explicit' | 'observation'; pinned: boolean
+  createdAt: string; lastUsed: string; evidence: string[]
+  quotes?: string[]
+}
+export interface SavedTurn extends AgentTurn { id: string; createdAt: string }
+export interface ContextUsage {
+  limit: number; input: number; output: number; reserve: number; compressedAt?: string
+  summary: string; sources: KnowledgeSource[]; estimated: true
+}
+export interface KnowledgeSource {
+  libraryId: string; fileId: string; name: string; excerpt: string; score: number
+}
+export interface KnowledgeFile {
+  id: string; name: string; modifiedAt: string; hash: string; status: 'ready' | 'error'
+  error?: string; chunks: string[]
+}
+export interface Library {
+  id: string; name: string; path: string; managed: boolean; files: KnowledgeFile[]
+  scannedAt?: string; error?: string
+}
+export interface AgentProfile {
+  id: string; name: string; persona: string; libraryIds: string[]; turns: SavedTurn[]
+  memories: MemoryEntry[]; excludedEvidence: string[]; summary: string; summaryThrough: number
+  windowTokens: number; reserveTokens: number; memoryDays: number; autoMemory: boolean
+  lastDistilled?: string; usage: ContextUsage
+}
+export interface WorkspaceView {
+  activeId: string; agents: { id: string; name: string }[]
+  agent: Omit<AgentProfile, 'turns' | 'excludedEvidence'> & { turnCount: number }
+  libraries: (Omit<Library, 'files'> & { files: Omit<KnowledgeFile, 'chunks'>[] })[]
+  dataRoot: string; libraryRoot: string; indexing: boolean; error?: string
+}

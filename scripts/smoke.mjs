@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
@@ -174,7 +174,7 @@ async function checkHost() {
     },
   }
   host.apply(ctx)
-  assert.equal(routes.size, 12)
+  assert.equal(routes.size, 14)
   globalThis.fetch = async (input, options) => {
     const url = new URL(input)
     if (url.origin !== 'https://api.deepseek.com') return await nativeFetch(input, options)
@@ -286,7 +286,8 @@ async function checkHost() {
     })
     const saved = await agent({ action: 'save', persona })
     assert.deepEqual(await saved.json(), { persona, turns: [] })
-    assert.deepEqual(JSON.parse(await readFile(stateFile, 'utf8')), { persona })
+    const workspaceManifest = JSON.parse(await readFile(join(temp, 'workspace', 'workspace.json'), 'utf8'))
+    assert.equal(JSON.parse(await readFile(join(temp, 'workspace', 'agents', workspaceManifest.activeId + '.json'), 'utf8')).persona, persona)
     const transcribe = (body) => fetch(baseUrl + transcribePath, {
       method: 'POST', headers: { ...audioHeaders, 'X-Voice-Pet-Request': 'transcribe' }, body,
     })
@@ -355,7 +356,8 @@ async function checkHost() {
     assert.equal((await fetch(baseUrl + modelsPath)).status, 404)
     host.apply(ctx)
     const restarted = await (await fetch(baseUrl + modelsPath)).json()
-    assert.deepEqual(restarted.agent, { persona, turns: [] })
+    assert.equal(restarted.agent.persona, persona)
+    assert.equal(restarted.agent.turns.length, 1)
   } finally {
     globalThis.fetch = nativeFetch
     if (priorDevice === undefined) delete process.env.DSH_VOICE_PET_DEVICE
@@ -364,7 +366,8 @@ async function checkHost() {
     if (prior === undefined) delete process.env.DSH_VOICE_PET_AGENT_PATH
     else process.env.DSH_VOICE_PET_AGENT_PATH = prior
     await unlink(stateFile).catch(() => {})
-    await rmdir(temp)
+    assert.equal(dirname(temp), resolve(tmpdir()))
+    await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
   }
 }

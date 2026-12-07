@@ -1,3 +1,4 @@
+import { WorkspacePanel, knowledgeLink } from './WorkspacePanel'
 import { streamReply } from './streaming-api'
 import React, { useEffect, useRef, useState } from 'react'
 import {
@@ -210,7 +211,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     open(session)
     try {
       await startContinuousVoice({
-        provider: catalog.provider, model, speech, interrupt,
+        agentId: catalog.agentId, provider: catalog.provider, model, speech, interrupt,
         getReasoningEffort: () => latestEffort.current,
         phase(value) {
           if (active.current !== session) return
@@ -269,7 +270,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
       round.submitted = true
       let replyText = ''
       const answer = await streamReply(transcript, {
-        provider: catalog.provider, model, speech, reasoningEffort,
+        agentId: catalog.agentId, provider: catalog.provider, model, speech, reasoningEffort,
       }, round.id, signal, async (event) => {
         if (active.current !== round) return
         if (event.type === 'text') {
@@ -336,6 +337,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
         </div>
       </header>
 
+      <WorkspacePanel disabled={disabled || agentBusy || phase !== 'idle'} onChanged={() => { setAttempt((value) => value + 1); setResult(undefined) }} />
       <div className="dvp-layout">
         <section className="dvp-card" aria-label="语音对话">
           <div className="dvp-studio" data-phase={phase}>
@@ -380,9 +382,12 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
               <strong>你说</strong><p>{result.transcript}</p>
             </div>}
             {result?.reply && !result.turns && <div className="dvp-message" data-side="pet"><strong>桌宠</strong><p>{result.reply}</p></div>}
+            {!!result?.sources?.length && <details><summary>本轮知识库来源</summary>{result.sources.map((source, i) => <p key={source.fileId + i}>
+              <a href={knowledgeLink(source.libraryId, source.fileId)} download>{source.name}</a><br />{source.excerpt}
+            </p>)}</details>}
             {agentNotice && <p className="dvp-muted" role="status">{agentNotice}</p>}
             {!turns?.length && !result && !error && !agentNotice
-              && <p className="dvp-muted">桌宠会参考当前对话最近 {MAX_AGENT_TURNS} 轮。</p>}
+              && <p className="dvp-muted">桌宠会按上下文预算参考最近对话、记忆和已挂载知识库。</p>}
           </div>
         </section>
 

@@ -3,7 +3,7 @@ import type { AgentTurn } from './contract'
 export const WORKSPACE_PATH = '/voice-pet/v1/workspace'
 export const KNOWLEDGE_FILE_PATH = '/voice-pet/v1/knowledge-file'
 export interface MemoryEntry {
-  id: string; text: string; kind: 'explicit' | 'observation'; pinned: boolean
+  id: string; text: string; summary: string; kind: 'explicit' | 'observation'; pinned: boolean
   createdAt: string; lastUsed: string; evidence: string[]
   quotes?: string[]
 }
@@ -30,6 +30,8 @@ export interface AgentProfile {
   memories: MemoryEntry[]; excludedEvidence: string[]; summary: string; summaryThrough: number
   windowTokens: number; reserveTokens: number; memoryDays: number; autoMemory: boolean
   lastDistilled?: string; usage: ContextUsage
+  /** 最近一次沉淀：时间与新增记忆的 id，供界面回显“本次沉淀了哪些条目”。 */
+  lastDistill?: { at: string; added: string[] }
 }
 export interface WorkspaceView {
   activeId: string; agents: { id: string; name: string }[]

@@ -230,14 +230,21 @@ export async function startContinuousVoice(settings: Settings, signal: AbortSign
       } else if (!current.pcm.length) {
         throw new Error('这次没有听到声音，请再说一次。')
       }
-      const onEvent = async (event: { type: string; delta?: string; audio?: string }) => {
+      const onEvent = async (event: { type: string; delta?: string; audio?: string; text?: string; result?: VoiceReply }) => {
         if (round !== current) return
-        if (event.type === 'text') {
+        if (event.type === 'transcript' && event.text) {
+          // 云端识别没有增量字幕，服务端在整句识别完成后单独回传一次。
+          current.transcript = current.carry + event.text
+          settings.result({ transcript: current.transcript, reply: replyText })
+        } else if (event.type === 'text') {
           replyText += event.delta ?? ''
           settings.result({ transcript: current.transcript, reply: replyText })
         } else if (event.type === 'audio' && event.audio) {
           update('speaking')
           await playback.enqueue(event.audio)
+        } else if (event.type === 'done' && event.result) {
+          // 播报还在排队时也先把完整文字和会话记录交给界面。
+          settings.result(event.result)
         }
       }
       const options = { ...settings, reasoningEffort: settings.getReasoningEffort() }

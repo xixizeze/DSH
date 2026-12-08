@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { WORKSPACE_PATH, KNOWLEDGE_FILE_PATH, type WorkspaceView, type MemoryEntry } from '../shared/workspace'
 import { getJson, describeError } from './panel-api'
 
-type Action = (body: Record<string, unknown>) => Promise<boolean>
+type Action = (body: Record<string, unknown>) => Promise<WorkspaceView | undefined>
 export function knowledgeLink(libraryId: string, fileId: string) {
   return KNOWLEDGE_FILE_PATH + '?' + new URLSearchParams({ libraryId, fileId })
 }
@@ -11,6 +11,7 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [tab, setTab] = useState<'agents' | 'knowledge' | 'memory' | 'context' | 'paths'>('agents')
+  const [distillNotice, setDistillNotice] = useState('')
   const [name, setName] = useState('')
   const [libraryName, setLibraryName] = useState('')
   const [sourcePath, setSourcePath] = useState('')
@@ -42,7 +43,7 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
     if (state) { setDataRoot(state.dataRoot); setLibraryRoot(state.libraryRoot) }
   }, [state?.dataRoot, state?.libraryRoot])
   const act: Action = async (body) => {
-    if (modifying.current || disabled) return false
+    if (modifying.current || disabled) return undefined
     modifying.current = true; revision.current++
     setPending(true); setError('')
     try {
@@ -50,8 +51,8 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Pet-Request': 'workspace' },
         body: JSON.stringify({ ...body, agentId: state?.activeId }), signal: AbortSignal.timeout(120_000),
       })
-      setState(result); onChanged(); return true
-    } catch (cause) { setError(describeError(cause)); return false }
+      setState(result); onChanged(); return result
+    } catch (cause) { setError(describeError(cause)); return undefined }
     finally { modifying.current = false; setPending(false) }
   }
   const blocked = disabled || pending || !!state?.indexing
@@ -75,7 +76,7 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
       <summary>管理智能体、知识库和记忆</summary>
       <nav className="dvp-workspace-tabs" aria-label="工作区页面">
         {([['agents', '智能体与人格'], ['knowledge', '知识库与文件'], ['memory', '长期记忆'], ['context', '上下文管理'], ['paths', '存储路径']] as const)
-          .map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+          .map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => { setTab(id); setDistillNotice('') }}>{label}</button>)}
       </nav>
       {disabled && <p className="dvp-muted">当前语音会话运行中；关闭连续对话后可切换智能体或修改配置。</p>}
       {state?.indexing && <p className="dvp-muted" role="status">正在后台更新文件索引，完成后可继续管理。</p>}
@@ -136,12 +137,22 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
       </>}
       {state && tab === 'memory' && <>
         <p className="dvp-muted">自动沉淀每 10 分钟在空闲时执行，仅采纳用户话语；反复出现的话题标记为观察。删除后不从相同来源再次提取，历史原文仍保留。</p>
-        <div className="dvp-small-actions"><button disabled={blocked} type="button" onClick={() => void act({ action: 'distill' })}>立即沉淀记忆</button></div>
-        <form onSubmit={(e) => { e.preventDefault(); void act({ action: 'save-memory', text: memory, pinned: true }).then((ok) => { if (ok) setMemory('') }) }}>
+        <div className="dvp-small-actions">
+          <button disabled={blocked} type="button" onClick={() => void act({ action: 'distill' }).then((view) => {
+            const ids = view?.agent.lastDistill?.added ?? []
+            const items = view?.agent.memories.filter((m) => ids.includes(m.id)) ?? []
+            setDistillNotice(items.length
+              ? `本次沉淀新增 ${items.length} 条：` + items.map((m) => m.summary).join('；')
+              : '本次没有新增记忆：没有可提取的新内容。')
+          })}>立即沉淀记忆</button>
+          {state.agent.lastDistill && <span className="dvp-muted">最近一次 {new Date(state.agent.lastDistill.at).toLocaleString()}，新增 {state.agent.lastDistill.added.length} 条</span>}
+        </div>
+        {distillNotice && <p className="dvp-muted" role="status">{distillNotice}</p>}
+        <form onSubmit={(e) => { e.preventDefault(); void act({ action: 'save-memory', text: memory, pinned: true }).then((view) => { if (view) setMemory('') }) }}>
           <label className="dvp-field">主动记住<textarea rows={3} value={memory} maxLength={2000} disabled={blocked} onChange={(e) => setMemory(e.target.value)} placeholder="例如：我是嵌入式初学者，解释时请先讲概念。" /></label>
           <button disabled={blocked || !memory.trim()} type="submit">添加固定记忆</button>
         </form>
-        {state.agent.memories.map((m) => <MemoryEditor key={m.id} memory={m} disabled={blocked} act={act} libraries={state.libraries.filter((l) => l.managed)} />)}
+        {state.agent.memories.map((m) => <MemoryEditor key={m.id} memory={m} isNew={state.agent.lastDistill?.added.includes(m.id) ?? false} disabled={blocked} act={act} libraries={state.libraries.filter((l) => l.managed)} />)}
         {!state.agent.memories.length && <p className="dvp-muted">暂无长期记忆。</p>}
       </>}
       {state && tab === 'context' && <>
@@ -180,9 +191,13 @@ function ProfileEditor({ agent, disabled, act }: { agent: WorkspaceView['agent']
     <button type="submit" disabled={disabled}>保存智能体配置（保留会话）</button>
   </form>
 }
-function MemoryEditor({ memory, disabled, act, libraries }: { memory: MemoryEntry; disabled: boolean; act: Action; libraries: WorkspaceView['libraries'] }) {
+function MemoryEditor({ memory, isNew, disabled, act, libraries }: { memory: MemoryEntry; isNew: boolean; disabled: boolean; act: Action; libraries: WorkspaceView['libraries'] }) {
   const [text, setText] = useState(memory.text), [pinned, setPinned] = useState(memory.pinned), [target, setTarget] = useState('')
   return <div className="dvp-memory">
+    <div className="dvp-memory-summary">
+      <strong>{memory.summary || memory.text.slice(0, 36)}</strong>
+      {isNew && <span className="dvp-tag">本次新增</span>}
+    </div>
     <small>{memory.kind === 'observation' ? '话题观察' : '用户自述'} · {new Date(memory.createdAt).toLocaleDateString()} · {memory.evidence.length} 条会话证据</small>
     {!!memory.quotes?.length && <details><summary>查看记忆来源</summary>{memory.quotes.map((quote, index) => <p key={index}>{quote}</p>)}</details>}
     <textarea aria-label="记忆内容" rows={3} disabled={disabled} value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} />

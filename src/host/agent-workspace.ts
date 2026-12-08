@@ -47,6 +47,16 @@ function requiredText(value: unknown, max = 2000): string {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error('文本为空或过长。')
   return value.trim()
 }
+/** 为每条记忆生成一行摘要，便于在列表里快速浏览。纯本地规则，不调用模型。 */
+export function summarizeMemory(text: string): string {
+  const cleaned = text
+    .replace(/^(?:请)?(?:你)?(?:帮我)?(?:记住|记一下|记下)[：:,，\s]*/u, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const first = cleaned.split(/[。！？!?；;\n]/)[0]?.trim() || cleaned
+  const summary = first.length > 36 ? first.slice(0, 36) + '…' : first
+  return summary || text.trim().slice(0, 36)
+}
 
 export class AgentWorkspace {
   readonly anchor = process.env.DSH_VOICE_PET_AGENT_PATH ? dirname(process.env.DSH_VOICE_PET_AGENT_PATH)
@@ -135,7 +145,7 @@ export class AgentWorkspace {
     // 工作集每次读取时按当前人格、摘要和未归档对话重算，旧数据也能立即显示。
     const usage = { ...agent.usage, workingSet: this.workingSetTokens(this.active) }
     return { activeId: this.activeId, agents: this.profiles.map(({ id, name }) => ({ id, name })),
-      agent: { ...agent, usage, memories: agent.memories.map((m) => ({ ...m, quotes: m.quotes ?? turns.filter((t) => m.evidence.includes(t.id)).slice(-5).map((t) => t.createdAt.slice(0, 10) + ' ' + t.transcript) })), turnCount: turns.length },
+      agent: { ...agent, usage, memories: agent.memories.map((m) => ({ ...m, summary: m.summary || summarizeMemory(m.text), quotes: m.quotes ?? turns.filter((t) => m.evidence.includes(t.id)).slice(-5).map((t) => t.createdAt.slice(0, 10) + ' ' + t.transcript) })), turnCount: turns.length },
       libraries: this.libraries.map((l) => ({ ...l, files: l.files.map(({ chunks, ...file }) => file) })),
       dataRoot: this.dataRoot, libraryRoot: this.libraryRoot, indexing: this.indexing, error: this.error || undefined }
   }
@@ -219,11 +229,14 @@ export class AgentWorkspace {
   distill(p = this.active) {
     this.expire(p)
     const excluded = new Set(p.excludedEvidence)
+    const added: string[] = []
     const recent = p.turns.filter((t) => !excluded.has(t.id) && !/不要(?:记|保存)|别记|忘(?:记|掉)|不需要记/.test(t.transcript)).slice(-200)
     const add = (text: string, evidence: string[], kind: MemoryEntry['kind']) => {
       if (p.memories.some((m) => m.text === text) || p.memories.length >= 100) return
       const quotes = recent.filter((t) => evidence.includes(t.id)).slice(-5).map((t) => t.createdAt.slice(0, 10) + ' ' + t.transcript.slice(0, 1000))
-      p.memories.push({ id: uuid(), text, evidence, quotes, kind, pinned: false, createdAt: now(), lastUsed: now() })
+      const entry = { id: uuid(), text, summary: summarizeMemory(text), evidence, quotes, kind, pinned: false, createdAt: now(), lastUsed: now() }
+      p.memories.push(entry)
+      added.push(entry.id)
     }
     for (const t of recent) {
       if (/请?记住[：:,，\s]?|我的生日|我(?:是|现在|刚开始|正在|最近|不擅长|不会)|我是.*(?:初学|新手)/.test(t.transcript)) {
@@ -235,6 +248,7 @@ export class AgentWorkspace {
       if (evidence.length >= 3) add('最近多次谈到“' + topic + '”（话题观察，并不代表能力或身份）。', evidence.map((t) => t.id), 'observation')
     }
     p.lastDistilled = now()
+    p.lastDistill = { at: p.lastDistilled, added }
   }
   private expire(p: AgentProfile) {
     const removed = p.memories.filter((m) => !m.pinned && Date.now() - Date.parse(m.lastUsed) > p.memoryDays * 86400_000)
@@ -348,10 +362,10 @@ export class AgentWorkspace {
         const text = requiredText(data.text, 2000)
         const existing = p.memories.find((m) => m.id === data.id)
         if (data.id && !existing) throw new Error('记忆不存在。')
-        if (existing) { existing.text = text; existing.pinned = data.pinned === true; existing.lastUsed = now() }
+        if (existing) { existing.text = text; existing.summary = summarizeMemory(text); existing.pinned = data.pinned === true; existing.lastUsed = now() }
         else {
           if (p.memories.length >= 100) throw new Error('记忆已达 100 条，请先归档或删除。')
-          p.memories.push({ id: uuid(), text, kind: 'explicit', pinned: data.pinned === true, evidence: [], createdAt: now(), lastUsed: now() })
+          p.memories.push({ id: uuid(), text, summary: summarizeMemory(text), kind: 'explicit', pinned: data.pinned === true, evidence: [], createdAt: now(), lastUsed: now() })
         }
         break
       }

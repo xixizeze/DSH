@@ -93,6 +93,9 @@ export const styles = `
 .dvp-file-list > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .dvp-file-list span { flex: 1; font-size: 12px; }
 .dvp-memory { display: grid; gap: 8px; margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.dvp-memory-summary { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.dvp-memory-summary strong { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.dvp-memory-summary .dvp-tag { padding: 3px 8px; font-size: 11px; flex: none; }
 .dvp-summary { white-space: pre-wrap; word-break: break-word; max-height: 250px; overflow: auto; font-size: 12px; }
 .dvp-workspace .dvp-small-actions select { width: auto; max-width: 220px; }
 `

@@ -271,6 +271,8 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
           await writeEvent(response, { type: 'audio', audio }, signal)
         })
         stage = 'llm'
+        // 云端识别只有整句结果：先把转写回传，界面才能显示“你说”的内容。
+        if (!fromText) await writeEvent(response, { type: 'transcript', text: result.transcript }, signal)
         const draftKey = JSON.stringify([workspace.activeId, workspace.revision, provider, model, reasoningEffort, result.transcript])
         const emit = async (delta: string) => {
           if (!draft) partialReply += delta

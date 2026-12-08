@@ -120,6 +120,7 @@ export interface VoiceReply extends AgentTurn {
 
 export const STREAM_ASR_PATH = '/voice-pet/v1/stream-asr'
 export type TurnEvent =
+  | { type: 'transcript'; text: string }
   | { type: 'text'; delta: string }
   | { type: 'audio'; audio: string }
   | { type: 'done'; result: VoiceReply }

@@ -12,6 +12,12 @@
 - **上下文紧张不再直接失败**：预算不足时先自动压缩，再用最小上下文回答；只有人格或单轮输入真的超过窗口时才报明确错误。
 - **口头维护命令更宽松**：「压缩/精简/缩短上下文」「沉淀/整理/保存记忆」允许“请、帮我、麻烦”等前后缀，回复会报告压缩前后的占用数字；带“不要/别/先不”的否定说法不会触发。
 
+## 0.8.11 文字输入与语音开关
+
+- **语音识别可关闭**：「语音识别」新增「关闭（只用文字输入）」；关闭后连续对话和录音按钮禁用，只剩文字发送。
+- **语音合成可关闭**：「语音合成」新增「关闭（只显示文字）」；关闭后服务端不做 TTS，回复只以文字流式显示，不再产生音频事件。
+- **文字输入框**：对话区新增输入框，直接打字发送，完全绕过 ASR；回复的显示、会话记录、记忆沉淀与语音模式一致。TTS 开启时文字消息的回复同样会播报。
+
 ## 0.8.10 会话记忆与用户画像分离
 
 - **会话记忆**：每次沉淀把新对话写成 50–200 字的概括，不再另存短摘要；列表直接展示全文，可编辑、忘却、转存知识库。
@@ -163,7 +169,7 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.8.10.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.8.11.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 

@@ -9,7 +9,7 @@ import {
 import { describeError, getJson } from './panel-api'
 import { AgentSettings } from './AgentSettings'
 import { SpeechSettings } from './SpeechSettings'
-import { startVoiceAudio, type VoiceAudio } from './voice-audio'
+import { startVoiceAudio, StreamingPlayback, type VoiceAudio } from './voice-audio'
 import { startContinuousVoice, type ContinuousPhase } from './continuous-voice'
 import { cancelVoiceTurn, transcribeRecording } from './voice-turn-api'
 
@@ -18,6 +18,7 @@ type Phase = 'idle' | 'opening' | ContinuousPhase
 type Session = { controller: AbortController } & (
   | { kind: 'manual'; audio?: VoiceAudio; id: string; finishing: boolean; submitted: boolean }
   | { kind: 'continuous' }
+  | { kind: 'text' }
 )
 
 const labels: Record<Phase, string> = {
@@ -78,6 +79,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   const [error, setError] = useState('')
   const [agentBusy, setAgentBusy] = useState(false)
   const [agentNotice, setAgentNotice] = useState('')
+  const [draft, setDraft] = useState('')
 
   useEffect(() => () => {
     const round = active.current
@@ -168,8 +170,9 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   const cloudMissing = catalog && (speech.asr === 'deepseek' || speech.tts === 'deepseek')
     && catalog.speech.credentialSource === 'none'
   const ready = !!catalog?.provider && !!model && !loading && !readingEffort && !catalogError && !localMissing && !cloudMissing
-  // 云端识别不提供增量结果，连续模式把整句攒好再提交，因此不要求在线流式模型。
-  const continuousReady = !!catalog?.speech.vadReady && (speech.asr !== 'local' || !!catalog.speech.streamingAsr)
+  // 云端识别不提供增量结果，连续模式把整句攒好再提交；识别关闭时只能用文字输入。
+  const continuousReady = speech.asr !== 'off' && !!catalog?.speech.vadReady
+    && (speech.asr !== 'local' || !!catalog.speech.streamingAsr)
 
   function changeSpeech(value: SpeechPreferences) {
     setSpeech(value)
@@ -298,6 +301,46 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     }
   }
 
+  async function sendText() {
+    const text = draft.trim()
+    if (!text || disabled || agentBusy || active.current || !ready || !catalog) return
+    const controller = new AbortController()
+    const session: Session = { kind: 'text', controller }
+    open(session)
+    setPhase('processing')
+    setDraft('')
+    const context = new AudioContext()
+    let playback: StreamingPlayback | undefined
+    try {
+      if (speech.tts !== 'off') {
+        await context.resume()
+        playback = new StreamingPlayback(context, controller.signal, () => {})
+      }
+      let replyText = ''
+      const answer = await streamReply(text, {
+        agentId: catalog.agentId, provider: catalog.provider, model, speech, reasoningEffort,
+      }, crypto.randomUUID(), controller.signal, async (event) => {
+        if (active.current !== session) return
+        if (event.type === 'text') {
+          replyText += event.delta
+          acceptAnswer({ transcript: text, reply: replyText })
+        } else if (event.type === 'audio') {
+          if (!playback) return
+          setPhase('speaking')
+          await playback.enqueue(event.audio)
+        }
+      })
+      if (playback) await playback.finish()
+      if (active.current !== session) return
+      acceptAnswer(answer)
+    } catch (cause) {
+      if (active.current === session && !controller.signal.aborted) setError(describeError(cause))
+    } finally {
+      void context.close().catch(() => {})
+      complete(session)
+    }
+  }
+
   async function updateAgent(action: 'save' | 'reset', persona?: string): Promise<boolean> {
     if (agentBusy || phase !== 'idle' || loading) return false
     setAgentBusy(true)
@@ -357,7 +400,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
                 <button className="dvp-primary" type="button"
                   disabled={disabled || agentBusy || !ready || !continuousReady}
                   onClick={() => void startListening()}>开启连续对话</button>
-                <button type="button" disabled={disabled || agentBusy || !ready}
+                <button type="button" disabled={disabled || agentBusy || !ready || speech.asr === 'off'}
                   onClick={() => void start()}>开始录音</button>
               </>}
               {phase === 'recording' && !continuous && <button className="dvp-primary" type="button"
@@ -366,6 +409,13 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
                 if (active.current) complete(active.current)
               }}>{continuous ? '关闭连续对话' : phase === 'speaking' ? '停止播报' : '取消'}</button>}
             </div>
+            <form className="dvp-text-row" onSubmit={(event) => { event.preventDefault(); void sendText() }}>
+              <input className="dvp-text-input" type="text" value={draft} maxLength={2000} aria-label="文字输入"
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder={speech.asr === 'off' ? '输入文字发送（语音识别已关闭）' : '也可以直接打字发送，不走语音识别'}
+                disabled={controlsDisabled || !ready} />
+              <button type="submit" disabled={controlsDisabled || !ready || !draft.trim()}>发送文字</button>
+            </form>
           </div>
           <div className="dvp-chat-heading">
             <h2>当前对话</h2>
@@ -441,7 +491,9 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           {!loading && !catalogError && !model && <p className="dvp-muted">请选择或配置一个可用的 DSH 模型。</p>}
           {!loading && catalog && !catalog.speech.vadReady
             && <p className="dvp-muted">本机人声检测未就绪，仍可手动录音。</p>}
-          {speech.asr !== 'local' && <p className="dvp-muted">云端识别按整句上传，首字等待会比本机流式识别更长；停顿判定仍在本机完成。</p>}
+          {speech.asr === 'deepseek' && <p className="dvp-muted">云端识别按整句上传，首字等待会比本机流式识别更长；停顿判定仍在本机完成。</p>}
+          {speech.asr === 'off' && <p className="dvp-muted">语音识别已关闭；可以用对话区下方的文字输入发送消息。</p>}
+          {speech.tts === 'off' && <p className="dvp-muted">语音播报已关闭；模型回复只以文字显示。</p>}
           {speech.asr === 'local' && catalog && !catalog.speech.streamingAsr && <p className="dvp-muted">在线 ASR 模型未就绪，请运行 npm run setup:models 后刷新。</p>}
           {localMissing && <p className="dvp-muted">所选本机语音模型未就绪，请运行 npm run setup:models 后刷新。</p>}
         </aside>

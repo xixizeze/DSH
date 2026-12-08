@@ -68,6 +68,7 @@ export function SpeechSettings({ value, availability, disabled, onChange, onCred
           }}>
             <option value="local">本机 · SenseVoice</option>
             <option value="deepseek">云端 · DeepSeek</option>
+            <option value="off">关闭（只用文字输入）</option>
           </select>
         </label>
         <label>语音合成
@@ -77,6 +78,7 @@ export function SpeechSettings({ value, availability, disabled, onChange, onCred
           }}>
             <option value="local">本机 · Kokoro</option>
             <option value="deepseek">云端 · DeepSeek</option>
+            <option value="off">关闭（只显示文字）</option>
           </select>
         </label>
       </div>

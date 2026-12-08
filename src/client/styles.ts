@@ -39,6 +39,9 @@ export const styles = `
 .dvp-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .dvp .dvp-toggle input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--teal); }
 .dvp-actions, .dvp-small-actions { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.dvp-text-row { display: flex; gap: 8px; width: 100%; max-width: 520px; }
+.dvp-text-row .dvp-text-input { flex: 1; min-width: 0; }
+.dvp-text-row button { flex: none; }
 .dvp-small-actions { justify-content: flex-start; margin-top: 8px; }
 .dvp button, .dvp select, .dvp input, .dvp textarea { font: inherit; color: var(--ink); border: 1px solid var(--line);
   border-radius: 9px; background: var(--card); padding: 8px 10px; font-size: 13px; }

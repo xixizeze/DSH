@@ -174,6 +174,10 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       sendJson(response, 400, { error: '语音引擎或音色配置无效。' })
       return
     }
+    if (!fromText && settings.asr === 'off') {
+      sendJson(response, 400, { error: '语音识别已关闭，请改用文字发送。' })
+      return
+    }
     if ((!fromText && settings.asr === 'local' && !recognizer.available('asr'))
       || (!draft && settings.tts === 'local' && !speech.available('tts'))) {
       sendJson(response, 503, { error: '所选本机语音模型尚未安装。请执行 npm run setup:models。' })
@@ -287,7 +291,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
           'X-Accel-Buffering': 'no',
         })
         response.flushHeaders()
-        output = new StreamingSpeech(async (text) => {
+        output = new StreamingSpeech(settings.tts === 'off' ? async () => {} : async (text) => {
           signal.throwIfAborted()
           const audio = settings.tts === 'deepseek' && key
             ? await synthesizeDeepSeek(text, settings.cloudVoice, key, signal)
@@ -330,10 +334,12 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       result.reply = answer.reply
       result.usedClock = answer.usedClock
       stage = 'tts'
-      const spoken = result.reply.replace(/[*_`#]/g, '').slice(0, 320)
-      result.audio = settings.tts === 'deepseek' && key
-        ? await synthesizeDeepSeek(result.reply.slice(0, 320), settings.cloudVoice, key, signal)
-        : await speech.run({ operation: 'tts', text: spoken, voice: settings.localVoice }, signal)
+      if (settings.tts !== 'off') {
+        const spoken = result.reply.replace(/[*_`#]/g, '').slice(0, 320)
+        result.audio = settings.tts === 'deepseek' && key
+          ? await synthesizeDeepSeek(result.reply.slice(0, 320), settings.cloudVoice, key, signal)
+          : await speech.run({ operation: 'tts', text: spoken, voice: settings.localVoice }, signal)
+      }
       signal.throwIfAborted()
       await respond()
     } catch (error) {
@@ -386,8 +392,8 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       return
     }
     const engine = query(request).get('asr') ?? defaultSpeech.asr
-    if (!isSpeechEngine(engine)) {
-      sendJson(response, 400, { error: '语音识别引擎无效。' })
+    if (!isSpeechEngine(engine) || engine === 'off') {
+      sendJson(response, 400, { error: '语音识别引擎无效或已关闭。' })
       return
     }
     if (engine === 'local' && !recognizer.available('asr')) {

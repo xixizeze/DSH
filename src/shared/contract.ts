@@ -31,7 +31,7 @@ export const VAD_FRAME_SAMPLES = 1536
 export const VAD_FRAME_BYTES = VAD_FRAME_SAMPLES * 2
 export const MAX_TRANSCRIPT_CHARS = 24000
 
-export type SpeechEngine = 'local' | 'deepseek'
+export type SpeechEngine = 'local' | 'deepseek' | 'off'
 export type CloudVoice = 'stella' | 'tide'
 export type EndpointMode = 'short' | 'normal' | 'long'
 
@@ -48,7 +48,7 @@ export const defaultSpeech: SpeechPreferences = {
 }
 
 export function isSpeechEngine(value: unknown): value is SpeechEngine {
-  return value === 'local' || value === 'deepseek'
+  return value === 'local' || value === 'deepseek' || value === 'off'
 }
 
 export function isCloudVoice(value: unknown): value is CloudVoice {

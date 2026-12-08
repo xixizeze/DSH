@@ -30,8 +30,10 @@ export interface AgentProfile {
   memories: MemoryEntry[]; excludedEvidence: string[]; summary: string; summaryThrough: number
   windowTokens: number; reserveTokens: number; memoryDays: number; autoMemory: boolean
   lastDistilled?: string; usage: ContextUsage
-  /** 最近一次沉淀：时间与新增记忆的 id，供界面回显“本次沉淀了哪些条目”。 */
+  /** 最近一次沉淀：时间与新增记忆的 id，供界面回显“本次沉淀了哪些条目”。仅在真正新增时更新。 */
   lastDistill?: { at: string; added: string[] }
+  /** 最近一次沉淀运行（可能没有新增），用于区分“本次没有新增”和“上次新增了什么”。 */
+  lastDistillRun?: { at: string; added: string[] }
 }
 export interface WorkspaceView {
   activeId: string; agents: { id: string; name: string }[]

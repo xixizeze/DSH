@@ -12,6 +12,12 @@
 - **上下文紧张不再直接失败**：预算不足时先自动压缩，再用最小上下文回答；只有人格或单轮输入真的超过窗口时才报明确错误。
 - **口头维护命令更宽松**：「压缩/精简/缩短上下文」「沉淀/整理/保存记忆」允许“请、帮我、麻烦”等前后缀，回复会报告压缩前后的占用数字；带“不要/别/先不”的否定说法不会触发。
 
+## 0.8.3 记忆沉淀
+
+- **手动沉淀的结果不再被覆盖**：只有真正新增条目时才记录“最近一次新增”，自动沉淀的空批次不会把它冲掉。
+- **区分“本次”和“最近”**：点击「立即沉淀记忆」时，本次有新增就列出条目；本次没有则显示“最近一次新增 N 条（时间）”及摘要，并提示可用“请记住：…”直接保存。
+- **补充自述句式**：规则新增“我喜欢/我不喜欢/我住在/我来自/我打算/我计划/我想要/我需要/我在学/我工作”等，更多日常自述能被识别。
+
 ## 0.8.2 显示与记忆
 
 - **云端识别的字幕**：整句识别完成后，服务端在回复流里先发一个 `transcript` 事件，界面立即显示“你说”的内容，不必等整段播报结束。
@@ -116,7 +122,7 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.8.2.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.8.3.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 

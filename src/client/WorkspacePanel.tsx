@@ -136,16 +136,24 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
         </>}
       </>}
       {state && tab === 'memory' && <>
-        <p className="dvp-muted">自动沉淀每 10 分钟在空闲时执行，仅采纳用户话语；反复出现的话题标记为观察。删除后不从相同来源再次提取，历史原文仍保留。</p>
+        <p className="dvp-muted">自动沉淀每 10 分钟在空闲时执行，只采纳明确的自述或“请记住……”这类话语；话题观察需要至少 3 次提及。想立刻保存某句，用下面的「主动记住」。删除后不从相同来源再次提取，历史原文仍保留。</p>
         <div className="dvp-small-actions">
           <button disabled={blocked} type="button" onClick={() => void act({ action: 'distill' }).then((view) => {
-            const ids = view?.agent.lastDistill?.added ?? []
-            const items = view?.agent.memories.filter((m) => ids.includes(m.id)) ?? []
-            setDistillNotice(items.length
-              ? `本次沉淀新增 ${items.length} 条：` + items.map((m) => m.summary).join('；')
-              : '本次没有新增记忆：没有可提取的新内容。')
+            if (!view) return
+            const memories = view.agent.memories
+            const runIds = view.agent.lastDistillRun?.added ?? []
+            const runItems = memories.filter((m) => runIds.includes(m.id))
+            const last = view.agent.lastDistill
+            const lastItems = memories.filter((m) => (last?.added ?? []).includes(m.id))
+            if (runItems.length) {
+              setDistillNotice(`本次沉淀新增 ${runItems.length} 条：` + runItems.map((m) => m.summary).join('；'))
+            } else if (lastItems.length) {
+              setDistillNotice(`本次没有新增条目。最近一次新增 ${lastItems.length} 条（${new Date(last!.at).toLocaleString()}）：` + lastItems.map((m) => m.summary).join('；'))
+            } else {
+              setDistillNotice('本次没有新增条目：最近对话里没有可提取的明确自述，可以用“请记住：……”说一条。')
+            }
           })}>立即沉淀记忆</button>
-          {state.agent.lastDistill && <span className="dvp-muted">最近一次 {new Date(state.agent.lastDistill.at).toLocaleString()}，新增 {state.agent.lastDistill.added.length} 条</span>}
+          {state.agent.lastDistill && <span className="dvp-muted">最近一次新增 {state.agent.lastDistill.added.length} 条（{new Date(state.agent.lastDistill.at).toLocaleString()}）</span>}
         </div>
         {distillNotice && <p className="dvp-muted" role="status">{distillNotice}</p>}
         <form onSubmit={(e) => { e.preventDefault(); void act({ action: 'save-memory', text: memory, pinned: true }).then((view) => { if (view) setMemory('') }) }}>
@@ -196,7 +204,7 @@ function MemoryEditor({ memory, isNew, disabled, act, libraries }: { memory: Mem
   return <div className="dvp-memory">
     <div className="dvp-memory-summary">
       <strong>{memory.summary || memory.text.slice(0, 36)}</strong>
-      {isNew && <span className="dvp-tag">本次新增</span>}
+      {isNew && <span className="dvp-tag">最近新增</span>}
     </div>
     <small>{memory.kind === 'observation' ? '话题观察' : '用户自述'} · {new Date(memory.createdAt).toLocaleDateString()} · {memory.evidence.length} 条会话证据</small>
     {!!memory.quotes?.length && <details><summary>查看记忆来源</summary>{memory.quotes.map((quote, index) => <p key={index}>{quote}</p>)}</details>}

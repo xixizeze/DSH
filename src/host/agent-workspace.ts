@@ -239,7 +239,7 @@ export class AgentWorkspace {
       added.push(entry.id)
     }
     for (const t of recent) {
-      if (/请?记住[：:,，\s]?|我的生日|我(?:是|现在|刚开始|正在|最近|不擅长|不会)|我是.*(?:初学|新手)/.test(t.transcript)) {
+      if (/请?记住[：:,，\s]?|我的生日|我(?:是|现在|刚开始|正在|最近|不擅长|不会)|我是.*(?:初学|新手)|我喜欢|我不喜欢|我讨厌|我住|我来自|我养|我打算|我计划|我想要|我需要|我在学|我学习|我工作|我从事/.test(t.transcript)) {
         add(t.transcript.slice(0, 600), [t.id], 'explicit')
       }
     }
@@ -248,7 +248,9 @@ export class AgentWorkspace {
       if (evidence.length >= 3) add('最近多次谈到“' + topic + '”（话题观察，并不代表能力或身份）。', evidence.map((t) => t.id), 'observation')
     }
     p.lastDistilled = now()
-    p.lastDistill = { at: p.lastDistilled, added }
+    p.lastDistillRun = { at: p.lastDistilled, added }
+    // 只保留“真正新增过条目”的那一批，避免自动沉淀的空批次覆盖掉用户想查看的结果。
+    if (added.length) p.lastDistill = p.lastDistillRun
   }
   private expire(p: AgentProfile) {
     const removed = p.memories.filter((m) => !m.pinned && Date.now() - Date.parse(m.lastUsed) > p.memoryDays * 86400_000)

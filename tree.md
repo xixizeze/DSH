@@ -48,6 +48,7 @@ dsh_plg/
     │   ├── AgentSettings.tsx
     │   ├── VoiceConversation.tsx
     │   ├── SpeechSettings.tsx
+    │   ├── SettingsDrawer.tsx
     │   ├── audio-check.ts
     │   ├── continuous-voice.ts
     │   ├── microphone-worklet.js
@@ -99,6 +100,7 @@ dsh_plg/
 | [src/client/VoiceConversation.tsx](src/client/VoiceConversation.tsx) | 管理模型与思考等级选择、两种语音模式、设置、字幕与播报状态 | 改语音对话流程和交互时 |
 | [src/client/AccelerationSettings.tsx](src/client/AccelerationSettings.tsx) | 显示设备、安装状态和上次 ASR/TTS 使用的后端 | 修改本机加速设置时 |
 | [src/client/AgentSettings.tsx](src/client/AgentSettings.tsx) | 编辑、保存或恢复人格提示词 | 改人格设置表单时 |
+| [src/client/SettingsDrawer.tsx](src/client/SettingsDrawer.tsx) | 设置抽屉：纵向分类放置语音、模型、智能体、记忆、知识库、上下文、存储和设备检查 | 调整设置分类或布局时 |
 | [src/client/SpeechSettings.tsx](src/client/SpeechSettings.tsx) | 本机或云端引擎选择、音色和密钥表单 | 改语音设置项或密钥操作时 |
 | [src/client/panel-api.ts](src/client/panel-api.ts) | 发起面板 JSON 请求并整理人可读的错误 | 改面板的请求错误提示时 |
 | [src/client/styles.ts](src/client/styles.ts) | 面板的色彩、录音控件、气泡和窄窗口布局 | 调整面板视觉与布局时 |
@@ -133,4 +135,4 @@ dsh_plg/
 | `dist/client.js` | `npm run build` 生成的客户端入口，DSH 的客户端模块加载器加载它 |
 | `dist/microphone.js` | `npm run build` 生成的实时麦克风 AudioWorklet 脚本 |
 | `dist/speech-worker.js` | `npm run build` 生成的本机语音推理子进程入口 |
-| `dsh-voice-pet-0.8.11.tgz` | `npm pack` 生成的安装归档，改版本后文件名也会变化 |
+| `dsh-voice-pet-0.9.0.tgz` | `npm pack` 生成的安装归档，改版本后文件名也会变化 |

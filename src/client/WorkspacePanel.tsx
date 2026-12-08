@@ -6,13 +6,13 @@ type Action = (body: Record<string, unknown>) => Promise<WorkspaceView | undefin
 export function knowledgeLink(libraryId: string, fileId: string) {
   return KNOWLEDGE_FILE_PATH + '?' + new URLSearchParams({ libraryId, fileId })
 }
-export function WorkspacePanel({ disabled, onChanged, provider, model }: {
+export function WorkspacePanel({ tab, disabled, onChanged, provider, model }: {
+  tab: 'agents' | 'knowledge' | 'memory' | 'context' | 'paths'
   disabled: boolean; onChanged(): void; provider: string; model: string
 }) {
   const [state, setState] = useState<WorkspaceView>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState<'agents' | 'knowledge' | 'memory' | 'context' | 'paths'>('agents')
   const [distillNotice, setDistillNotice] = useState('')
   const [name, setName] = useState('')
   const [libraryName, setLibraryName] = useState('')
@@ -75,7 +75,7 @@ export function WorkspacePanel({ disabled, onChanged, provider, model }: {
   const library = state?.libraries.find((l) => l.id === selectedLibrary)
   const usage = state?.agent.usage
   const working = usage?.workingSet ?? usage?.input ?? 0
-  return <section className="dvp-card dvp-workspace" aria-label="智能体工作区">
+  return <section className="dvp-workspace" aria-label="智能体工作区">
     <div className="dvp-workspace-top">
       <label className="dvp-field">当前智能体
         <select aria-label="切换智能体" value={state?.activeId ?? ''} disabled={blocked || !state} onChange={(e) => void act({ action: 'switch-agent', id: e.target.value })}>
@@ -88,12 +88,7 @@ export function WorkspacePanel({ disabled, onChanged, provider, model }: {
         <small>本轮请求输入约 {usage?.input?.toLocaleString() ?? 0}；压缩后工作集会立即下降，对话仍保留在归档里</small>
       </div>
     </div>
-    <details>
-      <summary>管理智能体、知识库和记忆</summary>
-      <nav className="dvp-workspace-tabs" aria-label="工作区页面">
-        {([['agents', '智能体与人格'], ['knowledge', '知识库与文件'], ['memory', '长期记忆'], ['context', '上下文管理'], ['paths', '存储路径']] as const)
-          .map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => { setTab(id); setDistillNotice('') }}>{label}</button>)}
-      </nav>
+    <div className="dvp-workspace-body">
       {disabled && <p className="dvp-muted">当前语音会话运行中；关闭连续对话后可切换智能体或修改配置。</p>}
       {state?.indexing && <p className="dvp-muted" role="status">正在后台更新文件索引，完成后可继续管理。</p>}
       {error || state?.error ? <p className="dvp-error" role="alert">{error || state?.error}</p> : null}
@@ -213,7 +208,7 @@ export function WorkspacePanel({ disabled, onChanged, provider, model }: {
         <p className="dvp-muted">迁移数据需选择空目录，成功后切换，旧目录保留备份。修改默认知识库目录只影响新建库；已有挂载继续使用原路径。</p>
         <button type="submit" disabled={blocked}>保存路径 / 迁移数据</button>
       </form>}
-    </details>
+    </div>
   </section>
 }
 

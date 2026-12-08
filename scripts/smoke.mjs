@@ -467,7 +467,7 @@ function checkClient() {
   assert.equal(selected, manifest.name)
 
   const view = renderToStaticMarkup(React.createElement(main.component))
-  for (const label of ['语音桌宠', '开启连续对话', '开始录音', '说话打断播报', '语音设置', '语音识别', '语音合成', '本机推理加速', '回复音色', '思考等级', '人格提示词', '开启新对话', '检查 Host', '检查麦克风', '播放测试音']) {
+  for (const label of ['\u8BED\u97F3\u684C\u5BA0', '\u5F00\u59CB\u5F55\u97F3', '\u5F00\u59CB\u8FDE\u7EED\u4F1A\u8BDD', '\u53D1\u9001', '\u8BBE\u7F6E']) {
     assert.ok(view.includes(label), 'Missing panel label: ' + label)
   }
 }

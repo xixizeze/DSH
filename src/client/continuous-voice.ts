@@ -15,6 +15,7 @@ interface Settings extends VoiceTurnOptions {
   interrupt: boolean
   getReasoningEffort(): string | undefined
   phase(value: ContinuousPhase): void
+  level?(value: number): void
   result(answer: VoiceReply): void
   error(error: unknown): void
   disconnected(error: unknown): void
@@ -306,6 +307,7 @@ export async function startContinuousVoice(settings: Settings, signal: AbortSign
         settings.disconnected(new Error('本机人声检测响应太慢，请重新开启连续对话。'))
         return
       }
+      settings.level?.(levelOf(data))
       queue.push(data)
       if (!checking) void detect()
     }
@@ -338,4 +340,17 @@ function audible(pcm: ArrayBuffer): boolean {
   let squared = 0
   for (const value of samples) squared += (value / 32768) ** 2
   return Math.sqrt(squared / samples.length) >= 0.012
+}
+
+/** 0–1 的输入音量，用于连续对话时展示能量条。 */
+function levelOf(pcm: ArrayBuffer): number {
+  const samples = new Int16Array(pcm)
+  let squared = 0
+  let count = 0
+  for (let i = 0; i < samples.length; i += 8) {
+    squared += (samples[i] / 32768) ** 2
+    count++
+  }
+  const rms = Math.sqrt(squared / Math.max(1, count))
+  return Math.min(1, rms * 5)
 }

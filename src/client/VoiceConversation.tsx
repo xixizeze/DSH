@@ -1,5 +1,3 @@
-import { WorkspacePanel, knowledgeLink } from './WorkspacePanel'
-import { streamReply } from './streaming-api'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   AGENT_PATH, MAX_AGENT_TURNS, MODELS_PATH, PANEL_ID, REASONING_PATH, defaultSpeech, isCloudVoice, isEndpointMode,
@@ -7,18 +5,17 @@ import {
   type SpeechPreferences, type VoiceReply,
 } from '../shared/contract'
 import { describeError, getJson } from './panel-api'
-import { AgentSettings } from './AgentSettings'
-import { SpeechSettings } from './SpeechSettings'
-import { startVoiceAudio, StreamingPlayback, type VoiceAudio } from './voice-audio'
+import { startVoiceAudio, type VoiceAudio } from './voice-audio'
 import { startContinuousVoice, type ContinuousPhase } from './continuous-voice'
-import { cancelVoiceTurn, transcribeRecording } from './voice-turn-api'
+import { transcribeRecording } from './voice-turn-api'
+import { streamReply } from './streaming-api'
+import { SettingsDrawer } from './SettingsDrawer'
 
 type Phase = 'idle' | 'opening' | ContinuousPhase
 
 type Session = { controller: AbortController } & (
-  | { kind: 'manual'; audio?: VoiceAudio; id: string; finishing: boolean; submitted: boolean }
+  | { kind: 'manual'; audio?: VoiceAudio; finishing: boolean }
   | { kind: 'continuous' }
-  | { kind: 'text' }
 )
 
 const labels: Record<Phase, string> = {
@@ -59,6 +56,10 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   const latestEffort = useRef<string | undefined>(undefined)
   const [phase, setPhase] = useState<Phase>('idle')
   const [elapsed, setElapsed] = useState(0)
+  const [level, setLevel] = useState(0)
+  const [draft, setDraft] = useState('')
+  const [notice, setNotice] = useState('')
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [continuous, setContinuous] = useState(false)
   const [interrupt, setInterrupt] = useState(() => {
     try {
@@ -79,7 +80,6 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   const [error, setError] = useState('')
   const [agentBusy, setAgentBusy] = useState(false)
   const [agentNotice, setAgentNotice] = useState('')
-  const [draft, setDraft] = useState('')
 
   useEffect(() => () => {
     const round = active.current
@@ -163,7 +163,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   useEffect(() => {
     const panel = transcriptPane.current
     if (panel) panel.scrollTop = panel.scrollHeight
-  }, [turns])
+  }, [turns, result])
 
   const localMissing = catalog && ((speech.asr === 'local' && !catalog.speech.localAsr)
     || (speech.tts === 'local' && !catalog.speech.localTts))
@@ -188,6 +188,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     active.current = null
     closeSession(round)
     setContinuous(false)
+    setLevel(0)
     onActiveChange(false)
     setPhase('idle')
   }
@@ -198,6 +199,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     onActiveChange(true)
     setError('')
     setAgentNotice('')
+    setNotice('')
     setResult(undefined)
     setElapsed(0)
     setPhase('opening')
@@ -228,6 +230,9 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           }
           setPhase(value)
         },
+        level(value) {
+          if (active.current === session) setLevel(value)
+        },
         result: acceptAnswer,
         error: (cause) => setError(describeError(cause)),
         disconnected(cause) {
@@ -244,10 +249,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   }
 
   async function start() {
-    if (disabled || agentBusy || active.current || !ready) return
-    const round: Session = {
-      kind: 'manual', controller: new AbortController(), id: crypto.randomUUID(), finishing: false, submitted: false,
-    }
+    if (disabled || agentBusy || active.current || !ready || speech.asr === 'off') return
+    const round: Session = { kind: 'manual', controller: new AbortController(), finishing: false }
     open(round)
     try {
       round.audio = await startVoiceAudio(round.controller.signal)
@@ -263,37 +266,19 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     }
   }
 
-  async function finish() {
+  /** 手动录音只做“语音转文字”：识别结果填进输入框，等用户确认后按文字发送。 */
+  async function stopRecording() {
     const round = active.current
-    if (round?.kind !== 'manual' || !round.audio || round.finishing || !catalog) return
+    if (round?.kind !== 'manual' || !round.audio || round.finishing) return
     round.finishing = true
     setPhase('processing')
     try {
-      const { signal } = round.controller
       const pcm = await round.audio.finish()
-      const transcript = await transcribeRecording(pcm, speech.asr, signal)
-      signal.throwIfAborted()
-      round.submitted = true
-      let replyText = ''
-      const answer = await streamReply(transcript, {
-        agentId: catalog.agentId, provider: catalog.provider, model, speech, reasoningEffort,
-      }, round.id, signal, async (event) => {
-        if (active.current !== round) return
-        if (event.type === 'text') {
-          replyText += event.delta
-          acceptAnswer({ transcript, reply: replyText })
-        } else if (event.type === 'audio') {
-          setPhase('speaking')
-          await round.audio!.play(event.audio)
-        }
-      })
-      round.submitted = false
+      const transcript = await transcribeRecording(pcm, speech.asr, round.controller.signal)
       if (active.current !== round) return
-      acceptAnswer(answer)
-      if (answer.audio) {
-        setPhase('speaking')
-        await round.audio.play(answer.audio)
-      }
+      if (!transcript.trim()) throw new Error('没有识别到文字，请靠近麦克风再说一次。')
+      setDraft((previous) => (previous ? previous + ' ' : '') + transcript.trim())
+      setNotice('已转成文字，确认后点“发送”。')
     } catch (cause) {
       if (active.current === round) setError(describeError(cause))
     } finally {
@@ -305,17 +290,12 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     const text = draft.trim()
     if (!text || disabled || agentBusy || active.current || !ready || !catalog) return
     const controller = new AbortController()
-    const session: Session = { kind: 'text', controller }
+    const session: Session = { kind: 'manual', controller, finishing: false }
     open(session)
     setPhase('processing')
     setDraft('')
-    const context = new AudioContext()
-    let playback: StreamingPlayback | undefined
+    setNotice('')
     try {
-      if (speech.tts !== 'off') {
-        await context.resume()
-        playback = new StreamingPlayback(context, controller.signal, () => {})
-      }
       let replyText = ''
       const answer = await streamReply(text, {
         agentId: catalog.agentId, provider: catalog.provider, model, speech, reasoningEffort,
@@ -324,19 +304,13 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
         if (event.type === 'text') {
           replyText += event.delta
           acceptAnswer({ transcript: text, reply: replyText })
-        } else if (event.type === 'audio') {
-          if (!playback) return
-          setPhase('speaking')
-          await playback.enqueue(event.audio)
         }
       })
-      if (playback) await playback.finish()
       if (active.current !== session) return
       acceptAnswer(answer)
     } catch (cause) {
       if (active.current === session && !controller.signal.aborted) setError(describeError(cause))
     } finally {
-      void context.close().catch(() => {})
       complete(session)
     }
   }
@@ -366,138 +340,99 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   }
 
   const status = phase !== 'idle' ? labels[phase] : loading ? '正在读取模型…'
-    : readingEffort ? '正在读取思考等级…' : ready ? labels.idle : '请检查语音设置'
+    : readingEffort ? '正在读取思考等级…' : ready ? labels.idle : '请检查设置'
   const controlsDisabled = loading || agentBusy || phase !== 'idle'
   const effortOptions = selection?.options?.efforts ?? []
   const dshEffort = effortOptions.find(({ id }) => id === selection?.options?.defaultEffort)
   const dshDefault = dshEffort ? '跟随 DSH（' + effortLabel(dshEffort) + '）' : '跟随 DSH'
-  const effortDisabled = disabled || loading || agentBusy || !effortOptions.length || (phase !== 'idle' && phase !== 'listening')
+  const recordingManual = phase === 'recording' && active.current?.kind === 'manual'
 
   return (
     <>
-      <header className="dvp-hero">
-        <div><h1>语音桌宠</h1><p>开启连续对话后，桌宠会在你说完时回答，并继续听。</p></div>
-        <div className="dvp-route" aria-label="当前语音链路">
-          <span className="dvp-tag">{speech.asr === 'local' ? '本机识别' : 'DeepSeek 云端识别'}</span>
-          <span className="dvp-tag">{speech.tts === 'local' ? '本机播报' : 'DeepSeek 云端播报'}</span>
+      <header className="dvp-chat-head">
+        <div>
+          <h1>语音桌宠</h1>
+          <p className="dvp-muted">{status}</p>
+        </div>
+        <div className="dvp-head-actions">
+          <span className="dvp-tag">{speech.asr === 'local' ? '本机识别' : speech.asr === 'deepseek' ? '云端识别' : '文字输入'}</span>
+          <span className="dvp-tag">{speech.tts === 'local' ? '本机播报' : speech.tts === 'deepseek' ? '云端播报' : '文字回复'}</span>
+          <button type="button" onClick={() => setSettingsOpen(true)}>设置</button>
         </div>
       </header>
 
-      <WorkspacePanel disabled={disabled || agentBusy || phase !== 'idle'} provider={catalog?.provider ?? ''} model={model} onChanged={() => { setAttempt((value) => value + 1); setResult(undefined) }} />
-      <div className="dvp-layout">
-        <section className="dvp-card" aria-label="语音对话">
-          <div className="dvp-studio" data-phase={phase}>
-            <span className="dvp-mic" aria-hidden="true">
-              <svg viewBox="0 0 32 32">
-                <rect x="11.5" y="4" width="9" height="16" rx="4.5" />
-                <path d="M7 15v1a9 9 0 0 0 18 0v-1M16 25v4m-5 0h10" strokeLinecap="round" />
-              </svg>
-            </span>
-            <span className="dvp-status" role="status">{status}</span>
-            {phase === 'recording' && <span className="dvp-muted" aria-live="off">录音 {elapsed} 秒</span>}
-            <div className="dvp-actions">
-              {phase === 'idle' && <>
-                <button className="dvp-primary" type="button"
-                  disabled={disabled || agentBusy || !ready || !continuousReady}
-                  onClick={() => void startListening()}>开启连续对话</button>
-                <button type="button" disabled={disabled || agentBusy || !ready || speech.asr === 'off'}
-                  onClick={() => void start()}>开始录音</button>
-              </>}
-              {phase === 'recording' && !continuous && <button className="dvp-primary" type="button"
-                onClick={() => void finish()}>结束并发送</button>}
-              {phase !== 'idle' && <button type="button" onClick={() => {
-                if (active.current) complete(active.current)
-              }}>{continuous ? '关闭连续对话' : phase === 'speaking' ? '停止播报' : '取消'}</button>}
+      <div className="dvp-chat">
+        <div className="dvp-transcript" ref={transcriptPane} aria-live="polite">
+          {(turns ?? []).map((turn, index) => <React.Fragment key={index}>
+            <div className="dvp-bubble" data-side="me"><p>{turn.transcript}</p></div>
+            <div className="dvp-bubble" data-side="pet"><p>{turn.reply}</p>
+              {turn.interrupted && <small className="dvp-muted">回答已打断，问题已保留</small>}
+              {turn.usedClock && <small className="dvp-muted">已查询本机时间</small>}
             </div>
-            <form className="dvp-text-row" onSubmit={(event) => { event.preventDefault(); void sendText() }}>
-              <input className="dvp-text-input" type="text" value={draft} maxLength={2000} aria-label="文字输入"
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder={speech.asr === 'off' ? '输入文字发送（语音识别已关闭）' : '也可以直接打字发送，不走语音识别'}
-                disabled={controlsDisabled || !ready} />
-              <button type="submit" disabled={controlsDisabled || !ready || !draft.trim()}>发送文字</button>
-            </form>
-          </div>
-          <div className="dvp-chat-heading">
-            <h2>当前对话</h2>
-            <button type="button" disabled={controlsDisabled || !catalog}
-              onClick={() => void updateAgent('reset')}>开启新对话</button>
-          </div>
-          <div className="dvp-utterances" ref={transcriptPane} aria-live="polite">
-            {(turns ?? []).map((turn, index) => <React.Fragment key={index}>
-              <div className="dvp-message"><strong>你说</strong><p>{turn.transcript}</p></div>
-              <div className="dvp-message" data-side="pet"><strong>桌宠</strong><p>{turn.reply}</p>
-                {turn.interrupted && <small className="dvp-muted">回答已打断，问题已保留</small>}
-                {turn.usedClock && <small className="dvp-muted">已查询本机时间</small>}
-              </div>
-            </React.Fragment>)}
-            {(error || result?.error) && <p role="alert" className="dvp-error">{error || result?.error}</p>}
-            {result?.transcript && !result.turns && <div className="dvp-message">
-              <strong>你说</strong><p>{result.transcript}</p>
-            </div>}
-            {result?.reply && !result.turns && <div className="dvp-message" data-side="pet"><strong>桌宠</strong><p>{result.reply}</p></div>}
-            {!!result?.sources?.length && <details><summary>本轮知识库来源</summary>{result.sources.map((source, i) => <p key={source.fileId + i}>
-              <a href={knowledgeLink(source.libraryId, source.fileId)} download>{source.name}</a><br />{source.excerpt}
-            </p>)}</details>}
-            {agentNotice && <p className="dvp-muted" role="status">{agentNotice}</p>}
-            {!turns?.length && !result && !error && !agentNotice
-              && <p className="dvp-muted">桌宠会按上下文预算参考最近对话、记忆和已挂载知识库。</p>}
-          </div>
-        </section>
+          </React.Fragment>)}
+          {(error || result?.error) && <p role="alert" className="dvp-error">{error || result?.error}</p>}
+          {result?.transcript && !result.turns && <div className="dvp-bubble" data-side="me"><p>{result.transcript}</p></div>}
+          {result?.reply && !result.turns && <div className="dvp-bubble" data-side="pet"><p>{result.reply}</p></div>}
+          {!!result?.sources?.length && <details className="dvp-sources"><summary>本轮知识库来源</summary>
+            {result.sources.map((source, i) => <p key={source.fileId + i}>{source.name}<br />{source.excerpt}</p>)}
+          </details>}
+          {agentNotice && <p className="dvp-muted" role="status">{agentNotice}</p>}
+          {notice && <p className="dvp-muted" role="status">{notice}</p>}
+          {!turns?.length && !result && !error && !notice
+            && <p className="dvp-muted dvp-chat-empty">打字或按住录音都可以。开启连续会话后会一直听你说话。</p>}
+        </div>
 
-        <aside className="dvp-card dvp-settings" aria-label="语音设置">
-          <div className="dvp-settings-title">
-            <h2>语音设置</h2>
-            <button type="button" disabled={controlsDisabled} onClick={() => setAttempt(attempt + 1)}>刷新模型</button>
-          </div>
-          <SpeechSettings value={speech} availability={catalog?.speech} disabled={controlsDisabled}
-            onChange={changeSpeech} onCredential={(value) => {
-              setCatalog((previous) => previous && ({ ...previous, speech: { ...previous.speech, ...value } }))
-            }} />
-          <div className="dvp-field-grid">
-            <label>模型服务商
-              <select value={catalog?.provider ?? ''} disabled={controlsDisabled}
-                onChange={(event) => { setLoading(true); setRequested(event.target.value) }}>
-                {(catalog?.providers ?? []).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </select>
-            </label>
-            <label>对话模型
-              <select value={model} disabled={controlsDisabled} onChange={(event) => setModel(event.target.value)}>
-                {(catalog?.models ?? []).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </select>
-            </label>
-          </div>
-          <label className="dvp-field">思考等级
-            <select value={reasoningEffort ?? ''} disabled={effortDisabled}
-              onChange={(event) => changeReasoning(event.target.value)}>
-              <option value="">{readingEffort ? '正在读取…'
-                : selection && !selection.options ? '读取失败 · 跟随 DSH' : dshDefault}</option>
-              {effortOptions.map((option) => <option key={option.id} value={option.id}>{effortLabel(option)}</option>)}
-            </select>
-          </label>
-          <label className="dvp-toggle">
-            <input type="checkbox" checked={interrupt} disabled={controlsDisabled} onChange={(event) => {
-              setInterrupt(event.target.checked)
-              try {
-                localStorage.setItem(interruptKey, event.target.checked ? 'on' : 'off')
-              } catch {
-                // 仍然可在当前面板使用此设置。
-              }
-            }} />
-            说话打断播报
-          </label>
-          <AgentSettings agent={catalog?.agent} disabled={controlsDisabled || !catalog}
-            onSave={(prompt) => updateAgent('save', prompt)} />
-          {catalogError && <p role="alert" className="dvp-error">{catalogError}</p>}
-          {!loading && !catalogError && !model && <p className="dvp-muted">请选择或配置一个可用的 DSH 模型。</p>}
-          {!loading && catalog && !catalog.speech.vadReady
-            && <p className="dvp-muted">本机人声检测未就绪，仍可手动录音。</p>}
-          {speech.asr === 'deepseek' && <p className="dvp-muted">云端识别按整句上传，首字等待会比本机流式识别更长；停顿判定仍在本机完成。</p>}
-          {speech.asr === 'off' && <p className="dvp-muted">语音识别已关闭；可以用对话区下方的文字输入发送消息。</p>}
-          {speech.tts === 'off' && <p className="dvp-muted">语音播报已关闭；模型回复只以文字显示。</p>}
-          {speech.asr === 'local' && catalog && !catalog.speech.streamingAsr && <p className="dvp-muted">在线 ASR 模型未就绪，请运行 npm run setup:models 后刷新。</p>}
-          {localMissing && <p className="dvp-muted">所选本机语音模型未就绪，请运行 npm run setup:models 后刷新。</p>}
-        </aside>
+        <div className="dvp-composer-area">
+          {continuous && phase !== 'idle' ? (
+            <div className="dvp-voice-bar">
+              <span className="dvp-mic-dot" aria-hidden="true" data-live={level > 0.02} />
+              <div className="dvp-meter" role="status" aria-label="输入音量">
+                <span style={{ width: Math.round(Math.min(1, level) * 100) + '%' }} />
+              </div>
+              <span className="dvp-muted">{status}</span>
+              <button type="button" onClick={() => { if (active.current) complete(active.current) }}>停止连续会话</button>
+            </div>
+          ) : recordingManual ? (
+            <div className="dvp-voice-bar">
+              <span className="dvp-mic-dot" aria-hidden="true" data-live="true" />
+              <span className="dvp-muted">录音中 {elapsed} 秒</span>
+              <button className="dvp-primary" type="button" onClick={() => void stopRecording()}>结束并识别</button>
+              <button type="button" onClick={() => { if (active.current) complete(active.current) }}>取消</button>
+            </div>
+          ) : (
+            <form className="dvp-composer" onSubmit={(event) => { event.preventDefault(); void sendText() }}>
+              <div className="dvp-composer-row">
+                <input className="dvp-text-input" value={draft} maxLength={2000} aria-label="输入消息"
+                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder={speech.asr === 'off' ? '输入文字发送' : '输入文字，或先录音转成文字'}
+                  disabled={controlsDisabled || !ready} />
+                <button className="dvp-primary" type="submit" disabled={controlsDisabled || !ready || !draft.trim()}>发送</button>
+              </div>
+              <div className="dvp-composer-actions">
+                <button type="button" disabled={controlsDisabled || !ready || speech.asr === 'off'}
+                  onClick={() => void start()}>开始录音</button>
+                <button type="button" disabled={controlsDisabled || !ready || !continuousReady}
+                  onClick={() => void startListening()}>开始连续会话</button>
+                {!ready && !loading && <span className="dvp-muted">模型未就绪，请在设置里检查。</span>}
+                {speech.asr === 'off' && <span className="dvp-muted">语音识别已关闭，只能用文字。</span>}
+              </div>
+            </form>
+          )}
+        </div>
       </div>
+
+      <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)}
+        speech={speech} availability={catalog?.speech} onSpeech={changeSpeech}
+        onCredential={(value) => setCatalog((previous) => previous && ({ ...previous, speech: { ...previous.speech, ...value } }))}
+        catalog={catalog} provider={provider} model={model}
+        onProvider={(value) => { setLoading(true); setRequested(value) }}
+        onModel={setModel}
+        efforts={effortOptions.map((option) => ({ id: option.id, label: effortLabel(option) }))}
+        effortValue={reasoningEffort ?? ''} effortDefault={dshDefault}
+        effortFailed={!!selection && !selection.options} onEffort={changeReasoning}
+        agent={catalog?.agent} onAgentSave={(prompt) => updateAgent('save', prompt)}
+        workspaceDisabled={disabled || agentBusy || phase !== 'idle'}
+        onWorkspaceChanged={() => { setAttempt((value) => value + 1); setResult(undefined) }} />
     </>
   )
 }
@@ -519,8 +454,5 @@ function loadSpeechPreferences(): SpeechPreferences {
 
 function closeSession(session: Session): void {
   session.controller.abort()
-  if (session.kind === 'manual') {
-    session.audio?.dispose()
-    if (session.submitted) cancelVoiceTurn(session.id)
-  }
+  if (session.kind === 'manual') session.audio?.dispose()
 }

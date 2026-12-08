@@ -106,4 +106,53 @@ export const styles = `
 .dvp-profile-list button { padding: 4px 9px; font-size: 12px; flex: none; }
 .dvp-summary { white-space: pre-wrap; word-break: break-word; max-height: 250px; overflow: auto; font-size: 12px; }
 .dvp-workspace .dvp-small-actions select { width: auto; max-width: 220px; }
+
+/* 微信式对话布局 */
+.dvp { overflow: hidden; }
+.dvp-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 18px clamp(12px, 2.6vw, 32px); }
+.dvp-chat-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.dvp-chat-head h1 { font-size: clamp(22px, 2.4vw, 30px); font-weight: 760; letter-spacing: -.03em; }
+.dvp-chat-head p { margin-top: 4px; font-size: 13px; }
+.dvp-head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dvp-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line);
+  border-radius: 18px; background: var(--card); overflow: hidden; }
+.dvp-transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.dvp-chat-empty { text-align: center; margin-top: 24px; }
+.dvp-bubble { max-width: 78%; padding: 9px 12px; border-radius: 13px; font-size: 14px; line-height: 1.65;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.dvp-bubble p { margin: 0; }
+.dvp-bubble[data-side="me"] { align-self: flex-end; background: var(--primary); color: var(--primary-ink); border-bottom-right-radius: 4px; }
+.dvp-bubble[data-side="pet"] { align-self: flex-start; background: var(--inset); border-bottom-left-radius: 4px; }
+.dvp-bubble small { display: block; margin-top: 4px; font-size: 11px; opacity: .86; }
+.dvp-sources { align-self: stretch; font-size: 12px; color: var(--muted); }
+.dvp-composer-area { border-top: 1px solid var(--line); padding: 10px 12px; background: var(--card); }
+.dvp-composer { display: grid; gap: 8px; }
+.dvp-composer-row { display: flex; gap: 8px; }
+.dvp-composer-row .dvp-text-input { flex: 1; min-width: 0; }
+.dvp-composer-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.dvp-voice-bar { display: flex; align-items: center; gap: 10px; }
+.dvp-voice-bar button { flex: none; }
+.dvp-mic-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.dvp-mic-dot[data-live="true"] { background: var(--primary); box-shadow: 0 0 0 4px var(--glow); }
+.dvp-meter { flex: 1; height: 10px; border-radius: 6px; background: var(--inset); overflow: hidden; min-width: 80px; }
+.dvp-meter span { display: block; height: 100%; background: linear-gradient(90deg, var(--glow), var(--primary)); transition: width .08s linear; }
+
+/* 设置抽屉 */
+.dvp-drawer { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; }
+.dvp-drawer-mask { position: absolute; inset: 0; background: rgba(8, 18, 14, .38); }
+.dvp-drawer-panel { position: relative; width: min(780px, 96vw); height: 100%; background: var(--card);
+  border-left: 1px solid var(--line); display: flex; flex-direction: column; box-shadow: -14px 0 44px rgba(8, 18, 14, .22); }
+.dvp-drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.dvp-drawer-head h2 { font-size: 16px; font-weight: 720; }
+.dvp-drawer-body { flex: 1; min-height: 0; display: flex; }
+.dvp-vtabs { width: 152px; flex: none; border-right: 1px solid var(--line); padding: 10px 8px;
+  display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.dvp-vtabs button { text-align: left; border: 1px solid transparent; background: transparent; padding: 9px 10px; border-radius: 8px; }
+.dvp-vtabs button[aria-pressed="true"] { background: var(--inset); color: var(--teal); font-weight: 700; }
+.dvp-vtab-content { flex: 1; min-width: 0; overflow: auto; padding: 16px; display: grid; gap: 10px; align-content: start; }
+.dvp-vtab-content h3 { font-size: 14px; font-weight: 720; }
+.dvp-checks { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.dvp-checks li { display: flex; gap: 10px; align-items: center; }
+@media (max-width: 640px) { .dvp-drawer-panel { width: 100%; } .dvp-vtabs { width: 120px; } }
 `

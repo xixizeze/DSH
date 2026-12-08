@@ -131,6 +131,10 @@ export class AgentWorkspace {
       const legacy = p as AgentProfile & { autoMemory?: boolean }
       if (typeof p.distillMinutes !== 'number') p.distillMinutes = legacy.autoMemory === false ? 0 : 10
       if (typeof p.digestThrough !== 'number') p.digestThrough = 0
+      // 旧数据可能保留了已删除记忆的引用，启动时清一次。
+      const live = new Set(p.memories.map((m) => m.id))
+      const stale = [...(p.lastDistill?.added ?? []), ...(p.lastDistillRun?.added ?? [])].filter((id) => !live.has(id))
+      this.pruneDistillIds(p, stale)
       this.reindexHistory(p)
     }
   }
@@ -340,12 +344,14 @@ export class AgentWorkspace {
         '你是一个记忆整理助手。只从下面用户说过的话中，提取值得长期记住的个人事实、偏好、身份、计划或长期目标。',
         '不要提取一次性的闲聊话题、提问或助手自己的话，不要臆造。',
         known ? '下面这些已经是已有的记忆，不要重复或改写成同样的意思：' + known : '',
-        '只输出 JSON 数组，每项形如 {"text":"完整的一句话","summary":"不超过20字的摘要"}；没有可提取的内容时输出 []。',
+        '只输出一个 JSON 数组，不要输出解释、标题或多余文字；没有可提取的内容时输出 []。',
+        '格式：[{"text":"完整的一句话","summary":"不超过20字的摘要"}]',
       ].filter(Boolean).join('\n')
-      const raw = await this.llm!({ provider, model, system, user: input, maxTokens: 700, signal })
+      const raw = await this.llm!({ provider, model, system, user: input, maxTokens: 1200, signal })
       signal.throwIfAborted()
       const items = parseMemoryItems(raw)
       const knownText = new Set(p.memories.map((m) => m.text))
+      let addedThisBatch = 0
       for (const item of items.slice(0, 8)) {
         const text = String(item.text).trim().slice(0, 600)
         if (!text || knownText.has(text)) continue
@@ -358,6 +364,23 @@ export class AgentWorkspace {
         p.memories.push(entry)
         knownText.add(text)
         addedAll.push(entry.id)
+        addedThisBatch++
+      }
+      // 模型没给出可解析的结果时，用规则兜底这批对话，避免用户点一次却什么都没有。
+      if (!items.length && !/\[\s*\]/.test(raw)) {
+        for (const t of turns) {
+          if (!/请?记住[：:,，\s]?|我的生日|我(?:是|现在|刚开始|正在|最近|不擅长|不会)|我是.*(?:初学|新手)|我喜欢|我不喜欢|我讨厌|我住|我来自|我养|我打算|我计划|我想要|我需要|我在学|我学习|我工作|我从事/.test(t.transcript)) continue
+          const text = t.transcript.slice(0, 600)
+          if (knownText.has(text) || p.memories.length >= 100) continue
+          const entry: MemoryEntry = {
+            id: uuid(), text, summary: summarizeMemory(text), kind: 'explicit', pinned: false,
+            evidence: [t.id], createdAt: now(), lastUsed: now(),
+          }
+          p.memories.push(entry)
+          knownText.add(text)
+          addedAll.push(entry.id)
+          addedThisBatch++
+        }
       }
       p.digestThrough = start + turns.length
       p.lastDistilled = now()
@@ -368,10 +391,26 @@ export class AgentWorkspace {
     }
     await this.save()
   }
+  /** 删除记忆后同步清理“最近新增”里的引用，避免界面显示不存在的条目。 */
+  private pruneDistillIds(p: AgentProfile, ids: string[]) {
+    if (!ids.length) return
+    const drop = new Set(ids)
+    // 「最近一次新增」只在还有条目时保留；「最近一次运行」即使没有新增也保留时间和空结果。
+    const cleanLast = (batch?: { at: string; added: string[] }) => {
+      if (!batch) return undefined
+      const added = batch.added.filter((id) => !drop.has(id))
+      return added.length ? { at: batch.at, added } : undefined
+    }
+    const cleanRun = (batch?: { at: string; added: string[] }) =>
+      batch ? { at: batch.at, added: batch.added.filter((id) => !drop.has(id)) } : undefined
+    p.lastDistill = cleanLast(p.lastDistill)
+    p.lastDistillRun = cleanRun(p.lastDistillRun)
+  }
   private expire(p: AgentProfile) {
     const removed = p.memories.filter((m) => !m.pinned && Date.now() - Date.parse(m.lastUsed) > p.memoryDays * 86400_000)
     p.excludedEvidence = [...new Set([...p.excludedEvidence, ...removed.flatMap((m) => m.evidence)])]
     p.memories = p.memories.filter((m) => !removed.includes(m))
+    this.pruneDistillIds(p, removed.map((m) => m.id))
   }
   private reindex(library: Library) {
     this.index.set(library.id, new SearchIndex(library.files.filter((f) => f.status === 'ready').flatMap((f) =>
@@ -480,6 +519,11 @@ export class AgentWorkspace {
       case 'distill-model':
         await this.startDistillModel(String(data.provider ?? ''), String(data.model ?? ''))
         break
+      case 'reset-digest':
+        // 重新抽取全部对话：只重置游标，已有记忆保留（同名条目会被去重）。
+        p.digestThrough = 0
+        p.lastDistilled = undefined
+        break
       case 'save-memory': {
         const text = requiredText(data.text, 2000)
         const existing = p.memories.find((m) => m.id === data.id)
@@ -496,7 +540,8 @@ export class AgentWorkspace {
         if (!memory) throw new Error('记忆不存在。')
         p.excludedEvidence = [...new Set([...p.excludedEvidence, ...memory.evidence])]
         p.summary = ''; p.summaryThrough = 0; this.compact(p)
-        p.memories = p.memories.filter((m) => m !== memory); break
+        p.memories = p.memories.filter((m) => m !== memory)
+        this.pruneDistillIds(p, [memory.id]); break
       }
       case 'archive-memory': {
         const memory = p.memories.find((m) => m.id === data.id)
@@ -505,6 +550,7 @@ export class AgentWorkspace {
         await this.upload(library.id, '记忆-' + memory.id + '.md', Buffer.from(memory.text, 'utf8'))
         p.memories = p.memories.filter((m) => m !== memory)
         p.excludedEvidence = [...new Set([...p.excludedEvidence, ...memory.evidence])]
+        this.pruneDistillIds(p, [memory.id])
         break
       }
       case 'create-library': {

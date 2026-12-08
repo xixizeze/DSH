@@ -162,7 +162,17 @@ export function WorkspacePanel({ disabled, onChanged, provider, model }: {
                 : '没有新的对话需要沉淀。')
             })
           }}>{distilling ? '正在后台沉淀…' : state.pendingDistill === 0 ? '没有新的对话需要沉淀' : `立即沉淀记忆（模型）· ${state.pendingDistill} 轮`}</button>
-          {state.agent.lastDistill && <span className="dvp-muted">最近一次新增 {state.agent.lastDistill.added.length} 条（{new Date(state.agent.lastDistill.at).toLocaleString()}）</span>}
+          {state.agent.lastDistill && (() => {
+            const ids = state.agent.lastDistill.added
+            const summaries = state.agent.memories.filter((m) => ids.includes(m.id)).map((m) => m.summary).slice(0, 3)
+            return <span className="dvp-muted">最近一次新增 {ids.length} 条（{new Date(state.agent.lastDistill.at).toLocaleString()}）{summaries.length ? '：' + summaries.join('；') : ''}</span>
+          })()}
+          <button disabled={blocked || distilling} type="button" onClick={() => {
+            if (!window.confirm('重新抽取全部对话？已沉淀的记忆会保留，只重置抽取位置。')) return
+            void act({ action: 'reset-digest' }).then((view) => {
+              if (view) setDistillNotice(`已重置抽取位置，当前有 ${view.pendingDistill} 轮可以重新沉淀。`)
+            })
+          }}>重新抽取全部对话</button>
         </div>
         {!provider || !model ? <p className="dvp-muted">请先在右侧选择可用的对话模型，模型沉淀需要调用它。</p> : null}
         {distillNotice && <p className="dvp-muted" role="status">{distillNotice}</p>}

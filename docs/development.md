@@ -12,6 +12,12 @@
 - **上下文紧张不再直接失败**：预算不足时先自动压缩，再用最小上下文回答；只有人格或单轮输入真的超过窗口时才报明确错误。
 - **口头维护命令更宽松**：「压缩/精简/缩短上下文」「沉淀/整理/保存记忆」允许“请、帮我、麻烦”等前后缀，回复会报告压缩前后的占用数字；带“不要/别/先不”的否定说法不会触发。
 
+## 0.8.9 会话纪要
+
+- **沉淀的主体改成会话纪要**：模型读入这一段的用户话语与桌宠回答，写出一份 80–200 字的纪要（谈了什么、结论、待办），摘要取话题列表。下次对话检索到它，桌宠就能提到之前聊过什么。
+- **个人事实成为附带类别**：模型仍然会顺带提炼用户明确说过的长期个人信息，标为「模型提炼」；规则抽取的明确自述仍标为「用户自述」。
+- **记忆类型**：会话纪要（digest）、模型提炼（fact）、用户自述（explicit）、话题观察（observation），面板分别标注。
+
 ## 0.8.8 重新抽取入口
 
 - 记忆页新增「重新抽取全部对话」：只把游标重置为 0，已沉淀的记忆保留，同名条目会被去重。用于某次抽取结果为空、或想换模型重新整理历史时。
@@ -150,7 +156,7 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.8.8.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.8.9.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 

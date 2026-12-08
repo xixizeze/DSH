@@ -34,6 +34,37 @@ function parseMemoryItems(raw: string): Array<{ text: string; summary?: string }
   return parsed.filter((item): item is { text: string; summary?: string } =>
     !!item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string')
 }
+
+interface DigestResult {
+  episode?: string
+  topics?: string[]
+  facts?: Array<{ text: string; summary?: string }>
+}
+
+/** 解析会话纪要；兼容旧版直接返回事实数组的格式。 */
+function parseDigest(raw: string): DigestResult {
+  const arrayStart = raw.indexOf('[')
+  const objectStart = raw.indexOf('{')
+  if (arrayStart >= 0 && (objectStart < 0 || arrayStart < objectStart)) {
+    return { facts: parseMemoryItems(raw) }
+  }
+  const start = objectStart
+  const end = raw.lastIndexOf('}')
+  if (start < 0 || end <= start) return {}
+  try {
+    const parsed = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object') return {}
+    const episode = typeof parsed.episode === 'string' ? parsed.episode.trim() : ''
+    const topics = Array.isArray(parsed.topics)
+      ? parsed.topics.filter((topic): topic is string => typeof topic === 'string').slice(0, 8)
+      : []
+    const facts = Array.isArray(parsed.facts)
+      ? parsed.facts.filter((fact): fact is { text: string; summary?: string } =>
+        !!fact && typeof fact === 'object' && typeof (fact as { text?: unknown }).text === 'string')
+      : []
+    return { episode, topics, facts }
+  } catch { return {} }
+}
 function profile(name: string, persona = ''): AgentProfile {
   return { id: uuid(), name, persona, libraryIds: [], turns: [], memories: [], excludedEvidence: [], summary: '', summaryThrough: 0,
     windowTokens: 8192, reserveTokens: 1400, memoryDays: 90, distillMinutes: 10, digestThrough: 0, usage: freshUsage() }
@@ -336,29 +367,42 @@ export class AgentWorkspace {
       }
       if (!turns.length) break
       const input = turns.filter((t) => !p.excludedEvidence.includes(t.id))
-        .map((t) => '- ' + t.transcript.slice(0, 300)).join('\n')
+        .map((t) => '用户：' + t.transcript.slice(0, 240) + (t.reply ? '\n桌宠：' + t.reply.slice(0, 160) : ''))
+        .join('\n')
       // 没有可抽取的内容也要推进游标，避免同一段对话被反复读取。
       if (!input) { p.digestThrough = start + turns.length; continue }
       const known = p.memories.slice(-40).map((m) => m.summary).join('；')
       const system = [
-        '你是一个记忆整理助手。只从下面用户说过的话中，提取值得长期记住的个人事实、偏好、身份、计划或长期目标。',
-        '不要提取一次性的闲聊话题、提问或助手自己的话，不要臆造。',
-        known ? '下面这些已经是已有的记忆，不要重复或改写成同样的意思：' + known : '',
-        '只输出一个 JSON 数组，不要输出解释、标题或多余文字；没有可提取的内容时输出 []。',
-        '格式：[{"text":"完整的一句话","summary":"不超过20字的摘要"}]',
+        '你是会话纪要助手。把下面这段用户与桌宠的对话，总结成一份日后能回忆起来的纪要。',
+        '要求：概括谈过的主题、结论、用户的需求或待办；不要逐句复述，不要编造，不要评价。',
+        '只有用户明确说过长期个人信息（身份、偏好、生日、住址、长期计划）时才放进 facts，没有就留空数组。',
+        known ? '已有记忆（避免重复）：' + known : '',
+        '只输出 JSON，不要任何解释：{"episode":"80-200字会话纪要","topics":["话题1","话题2"],"facts":[{"text":"完整事实","summary":"不超过20字"}]}',
       ].filter(Boolean).join('\n')
       const raw = await this.llm!({ provider, model, system, user: input, maxTokens: 1200, signal })
       signal.throwIfAborted()
-      const items = parseMemoryItems(raw)
+      const digest = parseDigest(raw)
       const knownText = new Set(p.memories.map((m) => m.text))
       let addedThisBatch = 0
-      for (const item of items.slice(0, 8)) {
-        const text = String(item.text).trim().slice(0, 600)
-        if (!text || knownText.has(text)) continue
-        if (p.memories.length >= 100) break
-        const summary = (item.summary ?? '').trim().slice(0, 40) || summarizeMemory(text)
+      // 主体是“这次聊了什么”的会话纪要。
+      if (digest.episode && !knownText.has(digest.episode) && p.memories.length < 100) {
+        const summary = digest.topics?.length ? digest.topics.join('、').slice(0, 40) : summarizeMemory(digest.episode)
         const entry: MemoryEntry = {
-          id: uuid(), text, summary, kind: 'digest', pinned: false,
+          id: uuid(), text: digest.episode, summary, kind: 'digest', pinned: false,
+          evidence: turns.slice(-8).map((t) => t.id), createdAt: now(), lastUsed: now(),
+        }
+        p.memories.push(entry)
+        knownText.add(entry.text)
+        addedAll.push(entry.id)
+        addedThisBatch++
+      }
+      // 顺带保存模型明确提炼出的长期个人信息，作为另一类记忆。
+      for (const fact of (digest.facts ?? []).slice(0, 6)) {
+        const text = String(fact.text).trim().slice(0, 600)
+        if (!text || knownText.has(text) || p.memories.length >= 100) continue
+        const summary = (fact.summary ?? '').trim().slice(0, 40) || summarizeMemory(text)
+        const entry: MemoryEntry = {
+          id: uuid(), text, summary, kind: 'fact', pinned: false,
           evidence: turns.slice(-5).map((t) => t.id), createdAt: now(), lastUsed: now(),
         }
         p.memories.push(entry)
@@ -366,8 +410,8 @@ export class AgentWorkspace {
         addedAll.push(entry.id)
         addedThisBatch++
       }
-      // 模型没给出可解析的结果时，用规则兜底这批对话，避免用户点一次却什么都没有。
-      if (!items.length && !/\[\s*\]/.test(raw)) {
+      // 模型完全没给出可解析结果时，用规则兜底这批对话的明确自述。
+      if (!digest.episode && !(digest.facts ?? []).length && !/\[\s*\]/.test(raw)) {
         for (const t of turns) {
           if (!/请?记住[：:,，\s]?|我的生日|我(?:是|现在|刚开始|正在|最近|不擅长|不会)|我是.*(?:初学|新手)|我喜欢|我不喜欢|我讨厌|我住|我来自|我养|我打算|我计划|我想要|我需要|我在学|我学习|我工作|我从事/.test(t.transcript)) continue
           const text = t.transcript.slice(0, 600)

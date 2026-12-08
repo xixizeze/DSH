@@ -151,7 +151,7 @@ export function WorkspacePanel({ disabled, onChanged, provider, model }: {
         </>}
       </>}
       {state && tab === 'memory' && <>
-        <p className="dvp-muted">自动沉淀按「智能体与人格」里设置的间隔在后台执行；也可以随时点下面的按钮，用当前对话模型从最近的自由对话中总结记忆。沉淀不会打断正在进行的语音对话。</p>
+        <p className="dvp-muted">自动沉淀按「智能体与人格」里设置的间隔在后台执行；也可以随时点下面的按钮，用当前对话模型把「还没总结过的对话」写成会话纪要，并顺带记下你明确说过的长期个人信息。沉淀不会打断正在进行的语音对话。</p>
         <div className="dvp-small-actions">
           <button disabled={blocked || distilling || !provider || !model || state.pendingDistill === 0} type="button" onClick={() => {
             setDistillNotice('')
@@ -234,7 +234,7 @@ function MemoryEditor({ memory, isNew, disabled, act, libraries }: { memory: Mem
       <strong>{memory.summary || memory.text.slice(0, 36)}</strong>
       {isNew && <span className="dvp-tag">最近新增</span>}
     </div>
-    <small>{memory.kind === 'observation' ? '话题观察' : memory.kind === 'digest' ? '模型沉淀' : '用户自述'} · {new Date(memory.createdAt).toLocaleDateString()} · {memory.evidence.length} 条会话证据</small>
+    <small>{memory.kind === 'observation' ? '话题观察' : memory.kind === 'digest' ? '会话纪要' : memory.kind === 'fact' ? '模型提炼' : '用户自述'} · {new Date(memory.createdAt).toLocaleDateString()} · {memory.evidence.length} 条会话证据</small>
     {!!memory.quotes?.length && <details><summary>查看记忆来源</summary>{memory.quotes.map((quote, index) => <p key={index}>{quote}</p>)}</details>}
     <textarea aria-label="记忆内容" rows={3} disabled={disabled} value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} />
     <label className="dvp-toggle"><input type="checkbox" disabled={disabled} checked={pinned} onChange={(e) => setPinned(e.target.checked)} />固定，不自动过期</label>

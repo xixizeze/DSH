@@ -3,7 +3,10 @@ import type { AgentTurn } from './contract'
 export const WORKSPACE_PATH = '/voice-pet/v1/workspace'
 export const KNOWLEDGE_FILE_PATH = '/voice-pet/v1/knowledge-file'
 export interface MemoryEntry {
-  id: string; text: string; summary: string; kind: 'explicit' | 'observation' | 'digest'; pinned: boolean
+  id: string; text: string; summary: string
+  /** explicit=用户自述，observation=话题观察，digest=会话纪要，fact=模型提炼的个人信息 */
+  kind: 'explicit' | 'observation' | 'digest' | 'fact'
+  pinned: boolean
   createdAt: string; lastUsed: string; evidence: string[]
   quotes?: string[]
 }

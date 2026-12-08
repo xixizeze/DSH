@@ -153,15 +153,15 @@ export function WorkspacePanel({ disabled, onChanged, provider, model }: {
       {state && tab === 'memory' && <>
         <p className="dvp-muted">自动沉淀按「智能体与人格」里设置的间隔在后台执行；也可以随时点下面的按钮，用当前对话模型从最近的自由对话中总结记忆。沉淀不会打断正在进行的语音对话。</p>
         <div className="dvp-small-actions">
-          <button disabled={blocked || distilling || !provider || !model} type="button" onClick={() => {
+          <button disabled={blocked || distilling || !provider || !model || state.pendingDistill === 0} type="button" onClick={() => {
             setDistillNotice('')
             void act({ action: 'distill-model', provider, model }).then((view) => {
               if (!view) return
               setDistillNotice(view.distilling
-                ? '正在后台用模型整理记忆，完成后这里会显示新增条目。'
-                : '已开始整理记忆。')
+                ? `正在后台整理 ${view.pendingDistill} 轮新对话，完成后这里会显示新增条目。`
+                : '没有新的对话需要沉淀。')
             })
-          }}>{distilling ? '正在后台沉淀…' : '立即沉淀记忆（模型）'}</button>
+          }}>{distilling ? '正在后台沉淀…' : state.pendingDistill === 0 ? '没有新的对话需要沉淀' : `立即沉淀记忆（模型）· ${state.pendingDistill} 轮`}</button>
           {state.agent.lastDistill && <span className="dvp-muted">最近一次新增 {state.agent.lastDistill.added.length} 条（{new Date(state.agent.lastDistill.at).toLocaleString()}）</span>}
         </div>
         {!provider || !model ? <p className="dvp-muted">请先在右侧选择可用的对话模型，模型沉淀需要调用它。</p> : null}

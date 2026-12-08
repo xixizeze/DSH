@@ -270,8 +270,10 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
           reply = '正在整理记忆。'
         } else {
           try {
-            await workspace.startDistillModel(provider, model)
-            reply = '正在后台整理记忆，完成后可以在记忆面板查看新增条目。'
+            const result = await workspace.startDistillModel(provider, model)
+            reply = result.started
+              ? `正在后台整理 ${result.pending} 轮对话的记忆，完成后可以在记忆面板查看新增条目。`
+              : '没有新的对话需要沉淀。'
           } catch {
             await workspace.command({ action: 'distill' })
             reply = '模型沉淀暂不可用，已用规则整理最近的自述记忆。'

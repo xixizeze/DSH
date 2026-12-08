@@ -1,3 +1,5 @@
+// 自动沉淀由定时器触发，会让命令断言的模型调用次数不稳定；测试里只验证显式命令。
+process.env.DSH_VOICE_PET_NO_AUTO_DISTILL = '1'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'

@@ -31,6 +31,8 @@ export interface AgentProfile {
   windowTokens: number; reserveTokens: number; memoryDays: number
   /** 自动沉淀间隔（分钟）；0 表示关闭。 */
   distillMinutes: number
+  /** 已经做过记忆抽取的对话条数；之后新增的对话才需要沉淀。 */
+  digestThrough: number
   lastDistilled?: string; usage: ContextUsage
   /** 最近一次沉淀：时间与新增记忆的 id，供界面回显“本次沉淀了哪些条目”。仅在真正新增时更新。 */
   lastDistill?: { at: string; added: string[] }
@@ -41,5 +43,8 @@ export interface WorkspaceView {
   activeId: string; agents: { id: string; name: string }[]
   agent: Omit<AgentProfile, 'turns' | 'excludedEvidence'> & { turnCount: number }
   libraries: (Omit<Library, 'files'> & { files: Omit<KnowledgeFile, 'chunks'>[] })[]
-  dataRoot: string; libraryRoot: string; indexing: boolean; distilling: boolean; error?: string
+  dataRoot: string; libraryRoot: string; indexing: boolean; distilling: boolean
+  /** 还有多少轮对话没有被记忆抽取。 */
+  pendingDistill: number
+  error?: string
 }

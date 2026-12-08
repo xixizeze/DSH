@@ -5,7 +5,7 @@ import { dirname, join, resolve, isAbsolute, relative, extname, basename } from 
 import { fork, type ChildProcess } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import type { AgentTurn } from '../shared/contract'
-import type { AgentProfile, ContextUsage, Library, MemoryEntry, KnowledgeSource, WorkspaceView } from '../shared/workspace'
+import type { AgentProfile, ContextUsage, Library, MemoryEntry, KnowledgeSource, SavedTurn, WorkspaceView } from '../shared/workspace'
 import { SearchIndex, estimateTokens, truncateTokens } from './retrieval'
 import { nodeExecutable } from './node-runtime'
 import { speechModelRoot } from './speech-cuda'
@@ -14,6 +14,10 @@ const extensions = new Set(['.txt', '.md', '.csv', '.json', '.docx', '.pdf'])
 const now = () => new Date().toISOString()
 const uuid = () => randomUUID()
 const freshUsage = (limit = 8192, reserve = 1400): ContextUsage => ({ limit, reserve, input: 0, output: 0, summary: '', sources: [], estimated: true })
+// 每次沉淀最多读取的对话量；超出部分下一批继续，游标保证不重复。
+const maxDistillTurns = 120
+const maxDistillChars = 6000
+const maxDistillBatches = 5
 /** 上下文凑不出一次最小请求时抛出，由路由转成用户能看懂的提示。 */
 export class ContextBudgetError extends Error {}
 export type LlmComplete = (options: {
@@ -32,7 +36,7 @@ function parseMemoryItems(raw: string): Array<{ text: string; summary?: string }
 }
 function profile(name: string, persona = ''): AgentProfile {
   return { id: uuid(), name, persona, libraryIds: [], turns: [], memories: [], excludedEvidence: [], summary: '', summaryThrough: 0,
-    windowTokens: 8192, reserveTokens: 1400, memoryDays: 90, distillMinutes: 10, usage: freshUsage() }
+    windowTokens: 8192, reserveTokens: 1400, memoryDays: 90, distillMinutes: 10, digestThrough: 0, usage: freshUsage() }
 }
 async function atomic(file: string, value: unknown) {
   await mkdir(dirname(file), { recursive: true })
@@ -126,6 +130,7 @@ export class AgentWorkspace {
       // 旧数据用 autoMemory 布尔值，迁移成以分钟为单位的间隔。
       const legacy = p as AgentProfile & { autoMemory?: boolean }
       if (typeof p.distillMinutes !== 'number') p.distillMinutes = legacy.autoMemory === false ? 0 : 10
+      if (typeof p.digestThrough !== 'number') p.digestThrough = 0
       this.reindexHistory(p)
     }
   }
@@ -159,7 +164,7 @@ export class AgentWorkspace {
       const file = join(this.dataRoot, 'archives', p.id, now().replace(/[:.]/g, '-') + '-' + uuid() + '.json')
       await atomic(file, turns)
     }
-    p.turns = []; p.summary = ''; p.summaryThrough = 0
+    p.turns = []; p.summary = ''; p.summaryThrough = 0; p.digestThrough = 0
     p.usage = freshUsage(p.windowTokens, p.reserveTokens)
     this.reindexHistory(p)
   }
@@ -170,7 +175,8 @@ export class AgentWorkspace {
     return { activeId: this.activeId, agents: this.profiles.map(({ id, name }) => ({ id, name })),
       agent: { ...agent, usage, memories: agent.memories.map((m) => ({ ...m, summary: m.summary || summarizeMemory(m.text), quotes: m.quotes ?? turns.filter((t) => m.evidence.includes(t.id)).slice(-5).map((t) => t.createdAt.slice(0, 10) + ' ' + t.transcript) })), turnCount: turns.length },
       libraries: this.libraries.map((l) => ({ ...l, files: l.files.map(({ chunks, ...file }) => file) })),
-      dataRoot: this.dataRoot, libraryRoot: this.libraryRoot, indexing: this.indexing, distilling: this.distilling, error: this.error || undefined }
+      dataRoot: this.dataRoot, libraryRoot: this.libraryRoot, indexing: this.indexing, distilling: this.distilling,
+      pendingDistill: Math.max(0, turns.length - this.active.digestThrough), error: this.error || undefined }
   }
   /** 由 Host 注入模型调用；没有模型时沉淀退回规则抽取。 */
   connectLlm(complete: LlmComplete) {
@@ -203,6 +209,7 @@ export class AgentWorkspace {
         if (archive.every((turn, index) => p.turns[index]?.id === turn.id)) {
           p.turns.splice(0, 1000)
           p.summaryThrough = Math.max(0, p.summaryThrough - 1000)
+          p.digestThrough = Math.max(0, p.digestThrough - 1000)
           this.reindexHistory(p)
           void this.save()
         }
@@ -284,62 +291,81 @@ export class AgentWorkspace {
     if (added.length) p.lastDistill = p.lastDistillRun
   }
   /**
-   * 用模型从最近的自由对话里抽取长期记忆。立即返回，真正的请求在后台完成，
-   * 不会占用当前语音轮次或阻塞界面。
+   * 用模型从“还没抽取过”的对话里抽取长期记忆。立即返回，请求在后台完成，
+   * 不占用语音轮次；没有新对话时不会调用模型。
    */
-  async startDistillModel(provider: string, model: string) {
+  async startDistillModel(provider: string, model: string, profileId = this.activeId): Promise<{ started: boolean; pending: number }> {
     await this.ready
+    const target = this.profiles.find((item) => item.id === profileId) ?? this.active
+    // 快照当前对话边界：本次只处理已有的积压，运行期间新说的内容留给下一轮。
+    const end = target.turns.length
+    const pending = Math.max(0, end - target.digestThrough)
+    if (pending === 0) return { started: false, pending: 0 }
     if (this.distilling) throw new Error('已有一次沉淀正在进行，请稍候。')
     if (!this.llm) throw new Error('当前环境没有可用的模型，无法做模型沉淀。')
     if (!provider || !model) throw new Error('请先选择一个可用的对话模型。')
     const controller = new AbortController()
     this.distilling = true
     this.distillAbort = controller
-    void this.runDistillModel(provider, model, controller.signal)
+    void this.runDistillModel(target, end, provider, model, controller.signal)
       .catch((error) => { this.error = '记忆沉淀失败：' + (error instanceof Error ? error.message : String(error)) })
       .finally(() => {
         this.distilling = false
         this.distillAbort = undefined
         void this.save()
       })
+    return { started: true, pending }
   }
-  private async runDistillModel(provider: string, model: string, signal: AbortSignal) {
-    const p = this.active
-    const excluded = new Set(p.excludedEvidence)
-    const turns = p.turns.filter((t) => !excluded.has(t.id)).slice(-40)
-    if (!turns.length) {
-      p.lastDistilled = now()
-      p.lastDistillRun = { at: p.lastDistilled, added: [] }
-      await this.save()
-      return
-    }
-    const input = turns.map((t) => '- ' + t.transcript.slice(0, 300)).join('\n')
-    const system = [
-      '你是一个记忆整理助手。只从下面用户说过的话中，提取值得长期记住的个人事实、偏好、身份、计划或长期目标。',
-      '不要提取一次性的闲聊话题、提问或助手自己的话，不要臆造，不要重复已有的记忆。',
-      '只输出 JSON 数组，每项形如 {"text":"完整的一句话","summary":"不超过20字的摘要"}；没有可提取的内容时输出 []。',
-    ].join('\n')
-    const raw = await this.llm!({ provider, model, system, user: input, maxTokens: 700, signal })
-    signal.throwIfAborted()
-    const items = parseMemoryItems(raw)
-    const added: string[] = []
-    const known = new Set(p.memories.map((m) => m.text))
-    for (const item of items.slice(0, 8)) {
-      const text = String(item.text).trim().slice(0, 600)
-      if (!text || known.has(text)) continue
-      if (p.memories.length >= 100) break
-      const summary = (item.summary ?? '').trim().slice(0, 40) || summarizeMemory(text)
-      const entry: MemoryEntry = {
-        id: uuid(), text, summary, kind: 'digest', pinned: false,
-        evidence: turns.slice(-5).map((t) => t.id), createdAt: now(), lastUsed: now(),
+  private async runDistillModel(p: AgentProfile, end: number, provider: string, model: string, signal: AbortSignal) {
+    const addedAll: string[] = []
+    for (let batch = 0; batch < maxDistillBatches && !signal.aborted; batch++) {
+      const start = p.digestThrough
+      if (end - start <= 0) break
+      const turns: SavedTurn[] = []
+      let chars = 0
+      for (let i = start; i < end && turns.length < maxDistillTurns; i++) {
+        const turn = p.turns[i]
+        const cost = Math.min(turn.transcript.length, 300)
+        if (turns.length && chars + cost > maxDistillChars) break
+        chars += cost
+        turns.push(turn)
       }
-      p.memories.push(entry)
-      known.add(text)
-      added.push(entry.id)
+      if (!turns.length) break
+      const input = turns.filter((t) => !p.excludedEvidence.includes(t.id))
+        .map((t) => '- ' + t.transcript.slice(0, 300)).join('\n')
+      // 没有可抽取的内容也要推进游标，避免同一段对话被反复读取。
+      if (!input) { p.digestThrough = start + turns.length; continue }
+      const known = p.memories.slice(-40).map((m) => m.summary).join('；')
+      const system = [
+        '你是一个记忆整理助手。只从下面用户说过的话中，提取值得长期记住的个人事实、偏好、身份、计划或长期目标。',
+        '不要提取一次性的闲聊话题、提问或助手自己的话，不要臆造。',
+        known ? '下面这些已经是已有的记忆，不要重复或改写成同样的意思：' + known : '',
+        '只输出 JSON 数组，每项形如 {"text":"完整的一句话","summary":"不超过20字的摘要"}；没有可提取的内容时输出 []。',
+      ].filter(Boolean).join('\n')
+      const raw = await this.llm!({ provider, model, system, user: input, maxTokens: 700, signal })
+      signal.throwIfAborted()
+      const items = parseMemoryItems(raw)
+      const knownText = new Set(p.memories.map((m) => m.text))
+      for (const item of items.slice(0, 8)) {
+        const text = String(item.text).trim().slice(0, 600)
+        if (!text || knownText.has(text)) continue
+        if (p.memories.length >= 100) break
+        const summary = (item.summary ?? '').trim().slice(0, 40) || summarizeMemory(text)
+        const entry: MemoryEntry = {
+          id: uuid(), text, summary, kind: 'digest', pinned: false,
+          evidence: turns.slice(-5).map((t) => t.id), createdAt: now(), lastUsed: now(),
+        }
+        p.memories.push(entry)
+        knownText.add(text)
+        addedAll.push(entry.id)
+      }
+      p.digestThrough = start + turns.length
+      p.lastDistilled = now()
+      p.lastDistillRun = { at: p.lastDistilled, added: [...addedAll] }
+      if (addedAll.length) p.lastDistill = p.lastDistillRun
+      // 每批都落盘，进程中断时已抽过的部分不会重来。
+      await this.save()
     }
-    p.lastDistilled = now()
-    p.lastDistillRun = { at: p.lastDistilled, added }
-    if (added.length) p.lastDistill = p.lastDistillRun
     await this.save()
   }
   private expire(p: AgentProfile) {
@@ -601,15 +627,17 @@ export class AgentWorkspace {
         if (this.closed || isBusy()) break
         await this.scan(library, isBusy)
       }
-      if (!isBusy()) {
+      if (!isBusy() && !process.env.DSH_VOICE_PET_NO_AUTO_DISTILL) {
         for (const p of this.profiles) {
           this.expire(p)
           const minutes = p.distillMinutes
-          if (minutes > 0 && (!p.lastDistilled || Date.now() - Date.parse(p.lastDistilled) > minutes * 60_000)) {
+          const pending = p.turns.length - p.digestThrough
+          // 没有新的对话就不调用模型，避免定时器空转。
+          if (minutes > 0 && pending > 0 && (!p.lastDistilled || Date.now() - Date.parse(p.lastDistilled) > minutes * 60_000)) {
             // 有模型就在后台做语义沉淀，没有模型（例如测试环境）退回规则抽取。
             if (this.llm && this.lastModel) {
               if (!this.distilling) {
-                void this.startDistillModel(this.lastModel.provider, this.lastModel.model).catch(() => {})
+                void this.startDistillModel(this.lastModel.provider, this.lastModel.model, p.id).catch(() => {})
               }
             } else {
               this.distill(p)

@@ -96,6 +96,11 @@ export const styles = `
 .dvp-memory-summary { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .dvp-memory-summary strong { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
 .dvp-memory-summary .dvp-tag { padding: 3px 8px; font-size: 11px; flex: none; }
+.dvp-profile-list { list-style: none; padding: 0; margin: 6px 0 10px; display: grid; gap: 6px; }
+.dvp-profile-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.dvp-profile-list span { overflow-wrap: anywhere; }
+.dvp-profile-list button { padding: 4px 9px; font-size: 12px; flex: none; }
 .dvp-summary { white-space: pre-wrap; word-break: break-word; max-height: 250px; overflow: auto; font-size: 12px; }
 .dvp-workspace .dvp-small-actions select { width: auto; max-width: 220px; }
 `

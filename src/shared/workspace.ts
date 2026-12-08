@@ -4,11 +4,15 @@ export const WORKSPACE_PATH = '/voice-pet/v1/workspace'
 export const KNOWLEDGE_FILE_PATH = '/voice-pet/v1/knowledge-file'
 export interface MemoryEntry {
   id: string; text: string; summary: string
-  /** explicit=用户自述，observation=话题观察，digest=会话纪要，fact=模型提炼的个人信息 */
+  /** explicit=用户自述，observation=话题观察，digest=会话纪要，fact=旧版模型提炼（迁移用） */
   kind: 'explicit' | 'observation' | 'digest' | 'fact'
   pinned: boolean
   createdAt: string; lastUsed: string; evidence: string[]
   quotes?: string[]
+}
+/** 用户画像的一条特征，独立于会话记忆长期维护。 */
+export interface ProfileTrait {
+  id: string; text: string; createdAt: string; updatedAt: string
 }
 export interface SavedTurn extends AgentTurn { id: string; createdAt: string }
 export interface ContextUsage {
@@ -36,6 +40,8 @@ export interface AgentProfile {
   distillMinutes: number
   /** 已经做过记忆抽取的对话条数；之后新增的对话才需要沉淀。 */
   digestThrough: number
+  /** 持续维护的用户画像；与会话记忆分开显示。 */
+  profile: ProfileTrait[]
   lastDistilled?: string; usage: ContextUsage
   /** 最近一次沉淀：时间与新增记忆的 id，供界面回显“本次沉淀了哪些条目”。仅在真正新增时更新。 */
   lastDistill?: { at: string; added: string[] }

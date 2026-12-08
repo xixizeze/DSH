@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react'
 import {
-  CREDENTIAL_PATH, isCloudVoice, isLocalVoice, isSpeechEngine,
+  CREDENTIAL_PATH, isCloudVoice, isEndpointMode, isLocalVoice, isSpeechEngine,
   type SpeechAvailability, type SpeechPreferences,
 } from '../shared/contract'
 import { AccelerationSettings } from './AccelerationSettings'
@@ -80,6 +80,18 @@ export function SpeechSettings({ value, availability, disabled, onChange, onCred
           </select>
         </label>
       </div>
+
+      <label className="dvp-field">断句等待
+        <select value={value.endpoint} disabled={disabled} onChange={(event) => {
+          const endpoint = event.target.value
+          if (isEndpointMode(endpoint)) onChange({ ...value, endpoint })
+        }}>
+          <option value="short">灵敏 · 约 0.5 秒</option>
+          <option value="normal">标准 · 约 0.8 秒</option>
+          <option value="long">稳健 · 约 1.2 秒</option>
+        </select>
+      </label>
+      <p className="dvp-muted">静音超过这个时长才会提交这一轮；在等待时间内接着说，会合并进同一轮对话。</p>
 
       <label className="dvp-field">回复音色
         {value.tts === 'local'

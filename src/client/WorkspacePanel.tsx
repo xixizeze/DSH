@@ -57,7 +57,7 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
   const blocked = disabled || pending || !!state?.indexing
   const library = state?.libraries.find((l) => l.id === selectedLibrary)
   const usage = state?.agent.usage
-  const occupied = usage ? usage.input + usage.output + usage.reserve : 0
+  const working = usage?.workingSet ?? usage?.input ?? 0
   return <section className="dvp-card dvp-workspace" aria-label="智能体工作区">
     <div className="dvp-workspace-top">
       <label className="dvp-field">当前智能体
@@ -66,9 +66,9 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
         </select>
       </label>
       <div className="dvp-window" role="status">
-        <span>上下文占用（估算）：{occupied.toLocaleString()} / {usage?.limit.toLocaleString() ?? '—'} tokens</span>
-        <progress aria-label="上下文占用估算" max={usage?.limit ?? 1} value={Math.min(occupied, usage?.limit ?? 1)} />
-        <small>含输出预留 {usage?.reserve ?? 0}；每 2 秒更新</small>
+        <span>上下文工作集（估算）：{working.toLocaleString()} / {usage?.limit.toLocaleString() ?? '—'} tokens</span>
+        <progress aria-label="上下文工作集估算" max={usage?.limit ?? 1} value={Math.min(working, usage?.limit ?? 1)} />
+        <small>本轮请求输入约 {usage?.input?.toLocaleString() ?? 0}；压缩后工作集会立即下降，对话仍保留在归档里</small>
       </div>
     </div>
     <details>

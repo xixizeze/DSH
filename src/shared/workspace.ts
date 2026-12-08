@@ -11,6 +11,8 @@ export interface SavedTurn extends AgentTurn { id: string; createdAt: string }
 export interface ContextUsage {
   limit: number; input: number; output: number; reserve: number; compressedAt?: string
   summary: string; sources: KnowledgeSource[]; estimated: true
+  /** 摘要 + 未归档对话的估算占用；压缩后应明显下降。 */
+  workingSet?: number
 }
 export interface KnowledgeSource {
   libraryId: string; fileId: string; name: string; excerpt: string; score: number

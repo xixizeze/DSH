@@ -61,7 +61,7 @@ globalThis.fetch = async (path, options = {}) => {
 const controller = new AbortController()
 let phase = ''
 await startContinuousVoice({
-  provider: 'test', model: 'test', speech: { asr: 'local', tts: 'local', localVoice: 48, cloudVoice: 'stella' },
+  provider: 'test', model: 'test', speech: { asr: 'local', tts: 'local', localVoice: 48, cloudVoice: 'stella', endpoint: 'short' },
   interrupt: true, getReasoningEffort() {}, phase(value) { phase = value },
   result(value) { results.push(value) }, error(error) { errors.push(error) }, disconnected(error) { errors.push(error) },
 }, controller.signal)
@@ -85,8 +85,10 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 380))
   assert.equal(turnRequests.length, 1, 'Stable partial should start speculative LLM')
   assert.equal(turnRequests[0].draft, true)
-  await feed(false, 1)
-  for (let i = 0; i < 10 && audioStarted === 0; i++) await tick()
+  await feed(false, 2)
+  // 停顿后先进入合并窗口；窗口结束才取消草稿并提交最终回答。
+  await new Promise((resolve) => setTimeout(resolve, 1400))
+  for (let i = 0; i < 50 && audioStarted === 0; i++) await tick()
   assert.equal(turnRequests[0].signal.aborted, true, 'Endpoint must cancel obsolete draft')
   assert.equal(asrRequests.at(-1).final, true)
   assert.equal(phase, 'speaking')

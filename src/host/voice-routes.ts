@@ -1,11 +1,11 @@
-import { AgentWorkspace } from './agent-workspace'
+import { AgentWorkspace, ContextBudgetError } from './agent-workspace'
 import { createWorkspaceRoutes } from './workspace-routes'
 import { StreamingSpeech, writeEvent } from './streaming-output'
 import { createStreamingAsrRoutes } from './streaming-asr-routes'
 import {
   ACCELERATION_PATH, AGENT_PATH, CANCEL_TURN_PATH, CREDENTIAL_PATH, MAX_PCM_BYTES, MAX_PERSONA_CHARS, MAX_TRANSCRIPT_CHARS,
   MODELS_PATH, REASONING_PATH, SAMPLE_RATE, TRANSCRIBE_PATH, TURN_PATH,
-  defaultSpeech, isCloudVoice, isLocalVoice, isSpeechEngine,
+  defaultSpeech, isCloudVoice, isEndpointMode, isLocalVoice, isSpeechEngine,
   type ModelCatalog, type ModelOption, type ReasoningOptions, type SpeechPreferences, type VoiceReply,
 } from '../shared/contract'
 import { SpeechProcess } from './speech-process'
@@ -239,12 +239,23 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       }
 
       accepted = !draft
-      const compactCommand = /^(?:请)?(?:立即|现在)?压缩(?:一下)?(?:上下文|对话)[。！!？?]?$/.test(result.transcript)
-      const memoryCommand = /^(?:请)?(?:沉淀|整理|保存)(?:一下)?(?:当前|本轮)?记忆[。！!？?]?$/.test(result.transcript)
+      const commandText = result.transcript.replace(/\s+/g, '')
+      const negative = /不要|不用|别|无需|先不/.test(commandText)
+      const compactCommand = !negative && commandText.length <= 30
+        && /压缩|精简|缩短/.test(commandText) && /上下文|对话|历史/.test(commandText)
+      const memoryCommand = !negative && commandText.length <= 30
+        && /沉淀|整理|保存/.test(commandText) && /记忆/.test(commandText)
       let localAnswer: { reply: string; usedClock: boolean } | undefined
       if (compactCommand || memoryCommand) {
+        const before = workspace.active.usage.input
         if (!draft) await workspace.command({ action: compactCommand ? 'compact' : 'distill' })
-        localAnswer = { reply: compactCommand ? '上下文已压缩，原始对话仍然保留。' : '记忆已整理，可以在记忆面板查看和修改。', usedClock: false }
+        const after = draft ? before : workspace.active.usage.input
+        localAnswer = {
+          reply: compactCommand
+            ? `上下文已压缩：估算输入占用 ${before} → ${after} tokens，原始对话仍保留在归档里。`
+            : '记忆已整理，可以在记忆面板查看和修改。',
+          usedClock: false,
+        }
       }
       if (streaming) {
         response.writeHead(200, {
@@ -312,7 +323,8 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         return
       }
       result.error = timeout.aborted ? '处理超时。请再试一次。'
-        : error instanceof DeepSeekSpeechError ? error.message : failure[stage]
+        : error instanceof DeepSeekSpeechError ? error.message
+          : error instanceof ContextBudgetError ? error.message : failure[stage]
       await respond()
     } finally {
       // Confirmed user input survives cancellation; speculative ASR drafts do not.
@@ -514,10 +526,12 @@ function parseSpeech(params: URLSearchParams): SpeechPreferences | undefined {
   const tts = params.get('tts') ?? defaultSpeech.tts
   const localVoice = Number(params.get('localVoice') ?? defaultSpeech.localVoice)
   const cloudVoice = params.get('cloudVoice') ?? defaultSpeech.cloudVoice
-  if (!isSpeechEngine(asr) || !isSpeechEngine(tts) || !isLocalVoice(localVoice) || !isCloudVoice(cloudVoice)) {
+  const endpoint = params.get('endpoint') ?? defaultSpeech.endpoint
+  if (!isSpeechEngine(asr) || !isSpeechEngine(tts) || !isLocalVoice(localVoice) || !isCloudVoice(cloudVoice)
+    || !isEndpointMode(endpoint)) {
     return undefined
   }
-  return { asr, tts, localVoice, cloudVoice }
+  return { asr, tts, localVoice, cloudVoice, endpoint }
 }
 
 function validPcm(body: Buffer): boolean {

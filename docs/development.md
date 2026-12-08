@@ -4,6 +4,14 @@
 
 `0.7.0` 增加 Windows x64 的 NVIDIA CUDA 自动推理，支持模型思考等级选择、连续语音对话和手动录音，本机与 DeepSeek 云端的识别、合成可独立切换。`0.7.1` 补齐插件管理器的展示信息（标题、描述、图标）和发布元数据。兼容目标为 Windows 桌面版 DSH `0.2.2-rc.5`（程序文件版本 `0.2.2.0`）。基线标签 `v0.1.0` 保留了只有 Host、麦克风和测试音检查的版本。
 
+## 0.8.1 交互修复
+
+- **连续对话可用云端识别**：选择「云端 · DeepSeek」后仍能开启连续对话；停顿后把整句 PCM 一次性提交，首字等待比本机流式长，但不再被禁用。本机流式识别仍提供增量字幕。
+- **断句更稳**：Silero VAD 的静音判定由 160 ms 放宽到 300 ms，前端再按「断句等待」（灵敏/标准/稳健 ≈ 0.5/0.8/1.2 秒）要求连续静音才提交。停顿后 1.2 秒内重新开口会合并进同一轮，不再把一句话切成两段。
+- **上下文进度改为工作集**：进度条显示「摘要 + 未归档对话」的估算占用，压缩后立即下降；本轮请求输入单独显示在下方。
+- **上下文紧张不再直接失败**：预算不足时先自动压缩，再用最小上下文回答；只有人格或单轮输入真的超过窗口时才报明确错误。
+- **口头维护命令更宽松**：「压缩/精简/缩短上下文」「沉淀/整理/保存记忆」允许“请、帮我、麻烦”等前后缀，回复会报告压缩前后的占用数字；带“不要/别/先不”的否定说法不会触发。
+
 从 DSH 侧栏打开「语音桌宠」，确认模型并点击「开启连续对话」。授权麦克风后可以直接开口。本机检测到说话结束就提交当前这一轮，播报后继续聆听。人声检测使用 160 毫秒的静音判定窗口。开启「说话打断播报」时，桌宠可在播报中检测新一轮人声并停止当前声音。播放器申请系统回声抑制，实际表现取决于麦克风、扬声器和摆放。关闭打断后，桌宠会在播报结束再接收新的语音。
 
 「开始录音」和「结束并发送」用于手动控制。两个模式均已移除了 15 秒自动提交。连续对话开启期间，麦克风持续启用，点击「关闭连续对话」即可释放。
@@ -103,11 +111,11 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.7.1.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.8.1.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 
-上面的 `dsh.cmd` 路径按开发机填写。插件已发布到 npm（<https://www.npmjs.com/package/dsh-voice-pet>），也可以跳过打包，直接执行 `& $dshCli plugin --profile desktop add dsh-voice-pet@0.7.1`。装好后重新打开 DSH。确认「语音桌宠」出现，模型列表可用，开启连续模式，说两轮，中间等桌宠一次说完、另一次尝试在播报时接话，再核对转写、回答和播报。也可用底部三个设备检查按钮排查 Host、麦克风和扬声器。 [DSH 打包与安装插件](https://deepseek-harness.github.io/deepseek-harness/develop/basic/publish) · [桌面 CLI 及 profile 管理](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
+上面的 `dsh.cmd` 路径按开发机填写。插件已发布到 npm（<https://www.npmjs.com/package/dsh-voice-pet>），也可以跳过打包，直接执行 `& $dshCli plugin --profile desktop add dsh-voice-pet`。装好后重新打开 DSH。确认「语音桌宠」出现，模型列表可用，开启连续模式，说两轮，中间等桌宠一次说完、另一次尝试在播报时接话，再核对转写、回答和播报。也可用底部三个设备检查按钮排查 Host、麦克风和扬声器。 [DSH 打包与安装插件](https://deepseek-harness.github.io/deepseek-harness/develop/basic/publish) · [桌面 CLI 及 profile 管理](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
 
 想回到基线时，完全退出 DSH，再用相同命令安装 `dsh-voice-pet-0.1.0.tgz`。Git 中可用 `git show v0.1.0` 查看基线。
 

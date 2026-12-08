@@ -33,16 +33,18 @@ export const MAX_TRANSCRIPT_CHARS = 24000
 
 export type SpeechEngine = 'local' | 'deepseek'
 export type CloudVoice = 'stella' | 'tide'
+export type EndpointMode = 'short' | 'normal' | 'long'
 
 export interface SpeechPreferences {
   asr: SpeechEngine
   tts: SpeechEngine
   localVoice: number
   cloudVoice: CloudVoice
+  endpoint: EndpointMode
 }
 
 export const defaultSpeech: SpeechPreferences = {
-  asr: 'local', tts: 'local', localVoice: 48, cloudVoice: 'stella',
+  asr: 'local', tts: 'local', localVoice: 48, cloudVoice: 'stella', endpoint: 'normal',
 }
 
 export function isSpeechEngine(value: unknown): value is SpeechEngine {
@@ -55,6 +57,10 @@ export function isCloudVoice(value: unknown): value is CloudVoice {
 
 export function isLocalVoice(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 3 && value <= 102
+}
+
+export function isEndpointMode(value: unknown): value is EndpointMode {
+  return value === 'short' || value === 'normal' || value === 'long'
 }
 
 export interface HostHealth {

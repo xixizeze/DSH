@@ -34,9 +34,9 @@ node scripts/streaming-smoke.mjs --speech
 npm pack
 ~~~
 
-`npm pack` 生成本地工作区版 `dsh-voice-pet-0.8.0.tgz`。本版保留被打断轮次的用户问题，支持暂停后结合原问题继续回答，流式采集与停播时序不变。本机语音模型只需下载一次，单独保存在 DSH 数据目录。手动录音的两项语音引擎都选云端时只需配置 DeepSeek API Key；连续流式模式需要本机在线 ASR 和随包提供的 VAD。
+`npm pack` 生成本地构建的 `dsh-voice-pet-0.8.1.tgz`。本版保留被打断轮次的用户问题，支持暂停后结合原问题继续回答，流式采集与停播时序不变。本机语音模型只需下载一次，单独保存在 DSH 数据目录。手动录音的两项语音引擎都选云端时只需配置 DeepSeek API Key；连续对话可选用本机流式 ASR 或云端整句识别，人声检测始终在本机。
 
-克隆仓库后按上面的命令构建。插件已发布到 npm：<https://www.npmjs.com/package/dsh-voice-pet>。在 DSH 插件管理器里搜「语音桌宠」，或执行 `dsh plugin --profile desktop add dsh-voice-pet@0.7.1`，即可按包名安装。
+克隆仓库后按上面的命令构建。插件已发布到 npm：<https://www.npmjs.com/package/dsh-voice-pet>。在 DSH 插件管理器里搜「语音桌宠」，或执行 `dsh plugin --profile desktop add dsh-voice-pet`，即可按包名安装。
 
 - 第一次看 TypeScript，按 [tree.md](tree.md) 的顺序读源码。
 - 安装插件包、在 DSH 中检查录音和定位错误，按 [开发手册](docs/development.md) 操作。

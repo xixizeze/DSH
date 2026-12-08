@@ -25,10 +25,7 @@ export function closeOnlineAsr(id: string) {
   }).catch(() => {})
 }
 
-export async function streamReply(
-  transcript: string, options: VoiceTurnOptions, id: string, signal: AbortSignal,
-  onEvent: (event: TurnEvent) => Promise<void>, draft = false,
-): Promise<VoiceReply> {
+function turnParams(options: VoiceTurnOptions, id: string, draft: boolean): URLSearchParams {
   const params = new URLSearchParams({
     turnId: id, provider: options.provider, model: options.model, stream: '1', draft: draft ? '1' : '0',
     asr: options.speech.asr, tts: options.speech.tts, localVoice: String(options.speech.localVoice),
@@ -36,14 +33,18 @@ export async function streamReply(
   })
   if (options.agentId) params.set('agentId', options.agentId)
   if (options.reasoningEffort) params.set('reasoningEffort', options.reasoningEffort)
+  return params
+}
+
+async function streamTurn(
+  params: URLSearchParams, init: { body: BodyInit; headers: Record<string, string> }, signal: AbortSignal,
+  onEvent: (event: TurnEvent) => Promise<void>,
+): Promise<VoiceReply> {
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(95_000)])
   let response: Response
   for (let attempt = 0; ; attempt++) {
     requestSignal.throwIfAborted()
-    response = await fetch(TURN_PATH + '?' + params, {
-      method: 'POST', signal: requestSignal, body: JSON.stringify({ transcript }),
-      headers: { 'Content-Type': 'application/json', 'X-Voice-Pet-Request': 'turn' },
-    })
+    response = await fetch(TURN_PATH + '?' + params, { method: 'POST', signal: requestSignal, ...init })
     if (response.status !== 409 || attempt >= 20) break
     await response.body?.cancel()
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -81,4 +82,28 @@ export async function streamReply(
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
+}
+
+export async function streamReply(
+  transcript: string, options: VoiceTurnOptions, id: string, signal: AbortSignal,
+  onEvent: (event: TurnEvent) => Promise<void>, draft = false,
+): Promise<VoiceReply> {
+  return await streamTurn(turnParams(options, id, draft), {
+    body: JSON.stringify({ transcript }),
+    headers: { 'Content-Type': 'application/json', 'X-Voice-Pet-Request': 'turn' },
+  }, signal, onEvent)
+}
+
+/**
+ * 云端识别只支持整段音频：连续模式先把整句 PCM 攒起来，停顿后一次性提交。
+ * 返回的 done 事件里带最终转写，界面上会在回答开始时补上。
+ */
+export async function streamAudioTurn(
+  pcm: ArrayBuffer, options: VoiceTurnOptions, id: string, signal: AbortSignal,
+  onEvent: (event: TurnEvent) => Promise<void>,
+): Promise<VoiceReply> {
+  return await streamTurn(turnParams(options, id, false), {
+    body: pcm,
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Voice-Pet-Request': 'turn' },
+  }, signal, onEvent)
 }

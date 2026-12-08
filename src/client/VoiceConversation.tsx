@@ -2,8 +2,9 @@ import { WorkspacePanel, knowledgeLink } from './WorkspacePanel'
 import { streamReply } from './streaming-api'
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  AGENT_PATH, MAX_AGENT_TURNS, MODELS_PATH, PANEL_ID, REASONING_PATH, defaultSpeech, isCloudVoice, isLocalVoice,
-  isSpeechEngine, type AgentState, type ModelCatalog, type ModelOption, type ReasoningOptions, type SpeechPreferences, type VoiceReply,
+  AGENT_PATH, MAX_AGENT_TURNS, MODELS_PATH, PANEL_ID, REASONING_PATH, defaultSpeech, isCloudVoice, isEndpointMode,
+  isLocalVoice, isSpeechEngine, type AgentState, type ModelCatalog, type ModelOption, type ReasoningOptions,
+  type SpeechPreferences, type VoiceReply,
 } from '../shared/contract'
 import { describeError, getJson } from './panel-api'
 import { AgentSettings } from './AgentSettings'
@@ -167,6 +168,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   const cloudMissing = catalog && (speech.asr === 'deepseek' || speech.tts === 'deepseek')
     && catalog.speech.credentialSource === 'none'
   const ready = !!catalog?.provider && !!model && !loading && !readingEffort && !catalogError && !localMissing && !cloudMissing
+  // 云端识别不提供增量结果，连续模式把整句攒好再提交，因此不要求在线流式模型。
+  const continuousReady = !!catalog?.speech.vadReady && (speech.asr !== 'local' || !!catalog.speech.streamingAsr)
 
   function changeSpeech(value: SpeechPreferences) {
     setSpeech(value)
@@ -206,7 +209,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   }
 
   async function startListening() {
-    if (disabled || agentBusy || active.current || !ready || !catalog?.speech.vadReady || !catalog.speech.streamingAsr || speech.asr !== 'local') return
+    if (disabled || agentBusy || active.current || !ready || !continuousReady) return
     const session: Session = { kind: 'continuous', controller: new AbortController() }
     open(session)
     try {
@@ -352,7 +355,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
             <div className="dvp-actions">
               {phase === 'idle' && <>
                 <button className="dvp-primary" type="button"
-                  disabled={disabled || agentBusy || !ready || !catalog?.speech.vadReady || !catalog.speech.streamingAsr || speech.asr !== 'local'}
+                  disabled={disabled || agentBusy || !ready || !continuousReady}
                   onClick={() => void startListening()}>开启连续对话</button>
                 <button type="button" disabled={disabled || agentBusy || !ready}
                   onClick={() => void start()}>开始录音</button>
@@ -438,8 +441,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           {!loading && !catalogError && !model && <p className="dvp-muted">请选择或配置一个可用的 DSH 模型。</p>}
           {!loading && catalog && !catalog.speech.vadReady
             && <p className="dvp-muted">本机人声检测未就绪，仍可手动录音。</p>}
-          {speech.asr !== 'local' && <p className="dvp-muted">连续流式对话请选本机识别；云端识别支持手动录音。</p>}
-          {catalog && !catalog.speech.streamingAsr && <p className="dvp-muted">在线 ASR 模型未就绪，请运行 npm run setup:models 后刷新。</p>}
+          {speech.asr !== 'local' && <p className="dvp-muted">云端识别按整句上传，首字等待会比本机流式识别更长；停顿判定仍在本机完成。</p>}
+          {speech.asr === 'local' && catalog && !catalog.speech.streamingAsr && <p className="dvp-muted">在线 ASR 模型未就绪，请运行 npm run setup:models 后刷新。</p>}
           {localMissing && <p className="dvp-muted">所选本机语音模型未就绪，请运行 npm run setup:models 后刷新。</p>}
         </aside>
       </div>
@@ -455,6 +458,7 @@ function loadSpeechPreferences(): SpeechPreferences {
       tts: isSpeechEngine(saved?.tts) ? saved.tts : defaultSpeech.tts,
       localVoice: isLocalVoice(saved?.localVoice) ? saved.localVoice : defaultSpeech.localVoice,
       cloudVoice: isCloudVoice(saved?.cloudVoice) ? saved.cloudVoice : defaultSpeech.cloudVoice,
+      endpoint: isEndpointMode(saved?.endpoint) ? saved.endpoint : defaultSpeech.endpoint,
     }
   } catch {
     return defaultSpeech

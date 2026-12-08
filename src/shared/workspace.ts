@@ -3,7 +3,7 @@ import type { AgentTurn } from './contract'
 export const WORKSPACE_PATH = '/voice-pet/v1/workspace'
 export const KNOWLEDGE_FILE_PATH = '/voice-pet/v1/knowledge-file'
 export interface MemoryEntry {
-  id: string; text: string; summary: string; kind: 'explicit' | 'observation'; pinned: boolean
+  id: string; text: string; summary: string; kind: 'explicit' | 'observation' | 'digest'; pinned: boolean
   createdAt: string; lastUsed: string; evidence: string[]
   quotes?: string[]
 }
@@ -28,7 +28,9 @@ export interface Library {
 export interface AgentProfile {
   id: string; name: string; persona: string; libraryIds: string[]; turns: SavedTurn[]
   memories: MemoryEntry[]; excludedEvidence: string[]; summary: string; summaryThrough: number
-  windowTokens: number; reserveTokens: number; memoryDays: number; autoMemory: boolean
+  windowTokens: number; reserveTokens: number; memoryDays: number
+  /** 自动沉淀间隔（分钟）；0 表示关闭。 */
+  distillMinutes: number
   lastDistilled?: string; usage: ContextUsage
   /** 最近一次沉淀：时间与新增记忆的 id，供界面回显“本次沉淀了哪些条目”。仅在真正新增时更新。 */
   lastDistill?: { at: string; added: string[] }
@@ -39,5 +41,5 @@ export interface WorkspaceView {
   activeId: string; agents: { id: string; name: string }[]
   agent: Omit<AgentProfile, 'turns' | 'excludedEvidence'> & { turnCount: number }
   libraries: (Omit<Library, 'files'> & { files: Omit<KnowledgeFile, 'chunks'>[] })[]
-  dataRoot: string; libraryRoot: string; indexing: boolean; error?: string
+  dataRoot: string; libraryRoot: string; indexing: boolean; distilling: boolean; error?: string
 }

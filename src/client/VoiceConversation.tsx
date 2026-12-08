@@ -340,7 +340,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
         </div>
       </header>
 
-      <WorkspacePanel disabled={disabled || agentBusy || phase !== 'idle'} onChanged={() => { setAttempt((value) => value + 1); setResult(undefined) }} />
+      <WorkspacePanel disabled={disabled || agentBusy || phase !== 'idle'} provider={catalog?.provider ?? ''} model={model} onChanged={() => { setAttempt((value) => value + 1); setResult(undefined) }} />
       <div className="dvp-layout">
         <section className="dvp-card" aria-label="语音对话">
           <div className="dvp-studio" data-phase={phase}>

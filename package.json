@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-pet",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "description": "Windows 纯软件语音桌宠的 DeepSeek Harness 插件。",
   "license": "MIT",
   "type": "module",

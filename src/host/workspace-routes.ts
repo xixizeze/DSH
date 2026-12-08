@@ -21,11 +21,13 @@ export function createWorkspaceRoutes(workspace: AgentWorkspace, busy: () => boo
     try {
       await workspace.ready
       if (write) {
-        if (busy() || workspace.indexing) { sendJson(response, 409, { error: '正在处理对话或文件，请稍后重试。' }); return }
-        lock(true); locked = true
         const data = await readJson(request, 29 * 1024 * 1024)
         if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('请求数据无效。')
         const body = data as Record<string, unknown>
+        // 后台沉淀不占用语音轮次，也不锁住其他界面操作。
+        const background = body.action === 'distill-model'
+        if (!background && (busy() || workspace.indexing)) { sendJson(response, 409, { error: '正在处理对话或文件，请稍后重试。' }); return }
+        if (!background) { lock(true); locked = true }
         if (body.agentId && body.agentId !== workspace.activeId) { sendJson(response, 412, { error: 'Agent 已切换，请刷新。' }); return }
         await workspace.command(body)
       }

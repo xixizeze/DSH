@@ -6,7 +6,9 @@ type Action = (body: Record<string, unknown>) => Promise<WorkspaceView | undefin
 export function knowledgeLink(libraryId: string, fileId: string) {
   return KNOWLEDGE_FILE_PATH + '?' + new URLSearchParams({ libraryId, fileId })
 }
-export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onChanged(): void }) {
+export function WorkspacePanel({ disabled, onChanged, provider, model }: {
+  disabled: boolean; onChanged(): void; provider: string; model: string
+}) {
   const [state, setState] = useState<WorkspaceView>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -56,6 +58,19 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
     finally { modifying.current = false; setPending(false) }
   }
   const blocked = disabled || pending || !!state?.indexing
+  const distilling = !!state?.distilling
+  const wasDistilling = useRef(false)
+  useEffect(() => {
+    if (!state) return
+    if (wasDistilling.current && !state.distilling) {
+      const runIds = state.agent.lastDistillRun?.added ?? []
+      const items = state.agent.memories.filter((m) => runIds.includes(m.id))
+      setDistillNotice(items.length
+        ? `后台沉淀完成，新增 ${items.length} 条：` + items.map((m) => m.summary).join('；')
+        : '后台沉淀完成，本次没有新增记忆。')
+    }
+    wasDistilling.current = state.distilling
+  }, [state?.distilling])
   const library = state?.libraries.find((l) => l.id === selectedLibrary)
   const usage = state?.agent.usage
   const working = usage?.workingSet ?? usage?.input ?? 0
@@ -136,25 +151,20 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
         </>}
       </>}
       {state && tab === 'memory' && <>
-        <p className="dvp-muted">自动沉淀每 10 分钟在空闲时执行，只采纳明确的自述或“请记住……”这类话语；话题观察需要至少 3 次提及。想立刻保存某句，用下面的「主动记住」。删除后不从相同来源再次提取，历史原文仍保留。</p>
+        <p className="dvp-muted">自动沉淀按「智能体与人格」里设置的间隔在后台执行；也可以随时点下面的按钮，用当前对话模型从最近的自由对话中总结记忆。沉淀不会打断正在进行的语音对话。</p>
         <div className="dvp-small-actions">
-          <button disabled={blocked} type="button" onClick={() => void act({ action: 'distill' }).then((view) => {
-            if (!view) return
-            const memories = view.agent.memories
-            const runIds = view.agent.lastDistillRun?.added ?? []
-            const runItems = memories.filter((m) => runIds.includes(m.id))
-            const last = view.agent.lastDistill
-            const lastItems = memories.filter((m) => (last?.added ?? []).includes(m.id))
-            if (runItems.length) {
-              setDistillNotice(`本次沉淀新增 ${runItems.length} 条：` + runItems.map((m) => m.summary).join('；'))
-            } else if (lastItems.length) {
-              setDistillNotice(`本次没有新增条目。最近一次新增 ${lastItems.length} 条（${new Date(last!.at).toLocaleString()}）：` + lastItems.map((m) => m.summary).join('；'))
-            } else {
-              setDistillNotice('本次没有新增条目：最近对话里没有可提取的明确自述，可以用“请记住：……”说一条。')
-            }
-          })}>立即沉淀记忆</button>
+          <button disabled={blocked || distilling || !provider || !model} type="button" onClick={() => {
+            setDistillNotice('')
+            void act({ action: 'distill-model', provider, model }).then((view) => {
+              if (!view) return
+              setDistillNotice(view.distilling
+                ? '正在后台用模型整理记忆，完成后这里会显示新增条目。'
+                : '已开始整理记忆。')
+            })
+          }}>{distilling ? '正在后台沉淀…' : '立即沉淀记忆（模型）'}</button>
           {state.agent.lastDistill && <span className="dvp-muted">最近一次新增 {state.agent.lastDistill.added.length} 条（{new Date(state.agent.lastDistill.at).toLocaleString()}）</span>}
         </div>
+        {!provider || !model ? <p className="dvp-muted">请先在右侧选择可用的对话模型，模型沉淀需要调用它。</p> : null}
         {distillNotice && <p className="dvp-muted" role="status">{distillNotice}</p>}
         <form onSubmit={(e) => { e.preventDefault(); void act({ action: 'save-memory', text: memory, pinned: true }).then((view) => { if (view) setMemory('') }) }}>
           <label className="dvp-field">主动记住<textarea rows={3} value={memory} maxLength={2000} disabled={blocked} onChange={(e) => setMemory(e.target.value)} placeholder="例如：我是嵌入式初学者，解释时请先讲概念。" /></label>
@@ -184,10 +194,10 @@ export function WorkspacePanel({ disabled, onChanged }: { disabled: boolean; onC
 function ProfileEditor({ agent, disabled, act }: { agent: WorkspaceView['agent']; disabled: boolean; act: Action }) {
   const [name, setName] = useState(agent.name), [persona, setPersona] = useState(agent.persona)
   const [windowTokens, setWindow] = useState(agent.windowTokens), [reserveTokens, setReserve] = useState(agent.reserveTokens)
-  const [memoryDays, setDays] = useState(agent.memoryDays), [autoMemory, setAuto] = useState(agent.autoMemory)
-  useEffect(() => { setName(agent.name); setPersona(agent.persona); setWindow(agent.windowTokens); setReserve(agent.reserveTokens); setDays(agent.memoryDays); setAuto(agent.autoMemory) },
-    [agent.name, agent.persona, agent.windowTokens, agent.reserveTokens, agent.memoryDays, agent.autoMemory])
-  return <form onSubmit={(e) => { e.preventDefault(); void act({ action: 'configure-agent', name, persona, windowTokens, reserveTokens, memoryDays, autoMemory }) }}>
+  const [memoryDays, setDays] = useState(agent.memoryDays), [distillMinutes, setMinutes] = useState(agent.distillMinutes)
+  useEffect(() => { setName(agent.name); setPersona(agent.persona); setWindow(agent.windowTokens); setReserve(agent.reserveTokens); setDays(agent.memoryDays); setMinutes(agent.distillMinutes) },
+    [agent.name, agent.persona, agent.windowTokens, agent.reserveTokens, agent.memoryDays, agent.distillMinutes])
+  return <form onSubmit={(e) => { e.preventDefault(); void act({ action: 'configure-agent', name, persona, windowTokens, reserveTokens, memoryDays, distillMinutes }) }}>
     <label className="dvp-field">名称<input value={name} onChange={(e) => setName(e.target.value)} disabled={disabled} maxLength={80} /></label>
     <label className="dvp-field">系统人格提示词<textarea rows={5} value={persona} maxLength={1800} disabled={disabled} onChange={(e) => setPersona(e.target.value)} placeholder="你是谁、角色背景、口头禅、回答风格……" /></label>
     <div className="dvp-field-grid">
@@ -195,7 +205,15 @@ function ProfileEditor({ agent, disabled, act }: { agent: WorkspaceView['agent']
       <label>输出预留 tokens<input type="number" min={256} max={Math.floor(windowTokens / 3)} value={reserveTokens} disabled={disabled} onChange={(e) => setReserve(Number(e.target.value))} /></label>
       <label>非固定记忆闲置有效期（天）<input type="number" min={1} max={3650} value={memoryDays} disabled={disabled} onChange={(e) => setDays(Number(e.target.value))} /></label>
     </div>
-    <label className="dvp-toggle"><input type="checkbox" checked={autoMemory} disabled={disabled} onChange={(e) => setAuto(e.target.checked)} />定期沉淀记忆</label>
+    <label className="dvp-field">自动沉淀间隔
+      <select value={distillMinutes} disabled={disabled} onChange={(e) => setMinutes(Number(e.target.value))}>
+        <option value={0}>关闭</option>
+        <option value={10}>每 10 分钟</option>
+        <option value={30}>每 30 分钟</option>
+        <option value={60}>每 1 小时</option>
+        <option value={180}>每 3 小时</option>
+      </select>
+    </label>
     <button type="submit" disabled={disabled}>保存智能体配置（保留会话）</button>
   </form>
 }
@@ -206,7 +224,7 @@ function MemoryEditor({ memory, isNew, disabled, act, libraries }: { memory: Mem
       <strong>{memory.summary || memory.text.slice(0, 36)}</strong>
       {isNew && <span className="dvp-tag">最近新增</span>}
     </div>
-    <small>{memory.kind === 'observation' ? '话题观察' : '用户自述'} · {new Date(memory.createdAt).toLocaleDateString()} · {memory.evidence.length} 条会话证据</small>
+    <small>{memory.kind === 'observation' ? '话题观察' : memory.kind === 'digest' ? '模型沉淀' : '用户自述'} · {new Date(memory.createdAt).toLocaleDateString()} · {memory.evidence.length} 条会话证据</small>
     {!!memory.quotes?.length && <details><summary>查看记忆来源</summary>{memory.quotes.map((quote, index) => <p key={index}>{quote}</p>)}</details>}
     <textarea aria-label="记忆内容" rows={3} disabled={disabled} value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} />
     <label className="dvp-toggle"><input type="checkbox" disabled={disabled} checked={pinned} onChange={(e) => setPinned(e.target.checked)} />固定，不自动过期</label>

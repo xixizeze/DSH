@@ -16,9 +16,23 @@ const uuid = () => randomUUID()
 const freshUsage = (limit = 8192, reserve = 1400): ContextUsage => ({ limit, reserve, input: 0, output: 0, summary: '', sources: [], estimated: true })
 /** 上下文凑不出一次最小请求时抛出，由路由转成用户能看懂的提示。 */
 export class ContextBudgetError extends Error {}
+export type LlmComplete = (options: {
+  provider: string; model: string; system: string; user: string; maxTokens: number; signal: AbortSignal
+}) => Promise<string>
+
+function parseMemoryItems(raw: string): Array<{ text: string; summary?: string }> {
+  const start = raw.indexOf('[')
+  const end = raw.lastIndexOf(']')
+  if (start < 0 || end <= start) return []
+  let parsed: unknown
+  try { parsed = JSON.parse(raw.slice(start, end + 1)) } catch { return [] }
+  if (!Array.isArray(parsed)) return []
+  return parsed.filter((item): item is { text: string; summary?: string } =>
+    !!item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string')
+}
 function profile(name: string, persona = ''): AgentProfile {
   return { id: uuid(), name, persona, libraryIds: [], turns: [], memories: [], excludedEvidence: [], summary: '', summaryThrough: 0,
-    windowTokens: 8192, reserveTokens: 1400, memoryDays: 90, autoMemory: true, usage: freshUsage() }
+    windowTokens: 8192, reserveTokens: 1400, memoryDays: 90, distillMinutes: 10, usage: freshUsage() }
 }
 async function atomic(file: string, value: unknown) {
   await mkdir(dirname(file), { recursive: true })
@@ -69,6 +83,10 @@ export class AgentWorkspace {
   error = ''
   revision = 0
   indexing = false
+  distilling = false
+  private llm?: LlmComplete
+  private lastModel?: { provider: string; model: string }
+  private distillAbort?: AbortController
   private closed = false
   private writing = Promise.resolve()
   private parser?: ChildProcess
@@ -104,7 +122,12 @@ export class AgentWorkspace {
       await this.save()
     }
     if (!this.profiles.some((p) => p.id === this.activeId)) throw new Error('当前 Agent 不存在。')
-    for (const p of this.profiles) this.reindexHistory(p)
+    for (const p of this.profiles) {
+      // 旧数据用 autoMemory 布尔值，迁移成以分钟为单位的间隔。
+      const legacy = p as AgentProfile & { autoMemory?: boolean }
+      if (typeof p.distillMinutes !== 'number') p.distillMinutes = legacy.autoMemory === false ? 0 : 10
+      this.reindexHistory(p)
+    }
   }
   private reindexHistory(p: AgentProfile) {
     this.historyIndex.set(p.id, new SearchIndex(p.turns.map((t) => ({ text: t.transcript, data: { id: t.id } }))))
@@ -147,7 +170,15 @@ export class AgentWorkspace {
     return { activeId: this.activeId, agents: this.profiles.map(({ id, name }) => ({ id, name })),
       agent: { ...agent, usage, memories: agent.memories.map((m) => ({ ...m, summary: m.summary || summarizeMemory(m.text), quotes: m.quotes ?? turns.filter((t) => m.evidence.includes(t.id)).slice(-5).map((t) => t.createdAt.slice(0, 10) + ' ' + t.transcript) })), turnCount: turns.length },
       libraries: this.libraries.map((l) => ({ ...l, files: l.files.map(({ chunks, ...file }) => file) })),
-      dataRoot: this.dataRoot, libraryRoot: this.libraryRoot, indexing: this.indexing, error: this.error || undefined }
+      dataRoot: this.dataRoot, libraryRoot: this.libraryRoot, indexing: this.indexing, distilling: this.distilling, error: this.error || undefined }
+  }
+  /** 由 Host 注入模型调用；没有模型时沉淀退回规则抽取。 */
+  connectLlm(complete: LlmComplete) {
+    this.llm = complete
+  }
+  /** 记录最近一次对话使用的模型，供定时沉淀在后台复用。 */
+  noteModel(provider: string, model: string) {
+    this.lastModel = { provider, model }
   }
   remember(turn: AgentTurn, id: string) {
     const p = this.active
@@ -252,6 +283,65 @@ export class AgentWorkspace {
     // 只保留“真正新增过条目”的那一批，避免自动沉淀的空批次覆盖掉用户想查看的结果。
     if (added.length) p.lastDistill = p.lastDistillRun
   }
+  /**
+   * 用模型从最近的自由对话里抽取长期记忆。立即返回，真正的请求在后台完成，
+   * 不会占用当前语音轮次或阻塞界面。
+   */
+  async startDistillModel(provider: string, model: string) {
+    await this.ready
+    if (this.distilling) throw new Error('已有一次沉淀正在进行，请稍候。')
+    if (!this.llm) throw new Error('当前环境没有可用的模型，无法做模型沉淀。')
+    if (!provider || !model) throw new Error('请先选择一个可用的对话模型。')
+    const controller = new AbortController()
+    this.distilling = true
+    this.distillAbort = controller
+    void this.runDistillModel(provider, model, controller.signal)
+      .catch((error) => { this.error = '记忆沉淀失败：' + (error instanceof Error ? error.message : String(error)) })
+      .finally(() => {
+        this.distilling = false
+        this.distillAbort = undefined
+        void this.save()
+      })
+  }
+  private async runDistillModel(provider: string, model: string, signal: AbortSignal) {
+    const p = this.active
+    const excluded = new Set(p.excludedEvidence)
+    const turns = p.turns.filter((t) => !excluded.has(t.id)).slice(-40)
+    if (!turns.length) {
+      p.lastDistilled = now()
+      p.lastDistillRun = { at: p.lastDistilled, added: [] }
+      await this.save()
+      return
+    }
+    const input = turns.map((t) => '- ' + t.transcript.slice(0, 300)).join('\n')
+    const system = [
+      '你是一个记忆整理助手。只从下面用户说过的话中，提取值得长期记住的个人事实、偏好、身份、计划或长期目标。',
+      '不要提取一次性的闲聊话题、提问或助手自己的话，不要臆造，不要重复已有的记忆。',
+      '只输出 JSON 数组，每项形如 {"text":"完整的一句话","summary":"不超过20字的摘要"}；没有可提取的内容时输出 []。',
+    ].join('\n')
+    const raw = await this.llm!({ provider, model, system, user: input, maxTokens: 700, signal })
+    signal.throwIfAborted()
+    const items = parseMemoryItems(raw)
+    const added: string[] = []
+    const known = new Set(p.memories.map((m) => m.text))
+    for (const item of items.slice(0, 8)) {
+      const text = String(item.text).trim().slice(0, 600)
+      if (!text || known.has(text)) continue
+      if (p.memories.length >= 100) break
+      const summary = (item.summary ?? '').trim().slice(0, 40) || summarizeMemory(text)
+      const entry: MemoryEntry = {
+        id: uuid(), text, summary, kind: 'digest', pinned: false,
+        evidence: turns.slice(-5).map((t) => t.id), createdAt: now(), lastUsed: now(),
+      }
+      p.memories.push(entry)
+      known.add(text)
+      added.push(entry.id)
+    }
+    p.lastDistilled = now()
+    p.lastDistillRun = { at: p.lastDistilled, added }
+    if (added.length) p.lastDistill = p.lastDistillRun
+    await this.save()
+  }
   private expire(p: AgentProfile) {
     const removed = p.memories.filter((m) => !m.pinned && Date.now() - Date.parse(m.lastUsed) > p.memoryDays * 86400_000)
     p.excludedEvidence = [...new Set([...p.excludedEvidence, ...removed.flatMap((m) => m.evidence)])]
@@ -352,14 +442,18 @@ export class AgentWorkspace {
         const name = requiredText(data.name, 80)
         if (typeof data.persona !== 'string' || data.persona.length > 1800) throw new Error('人格过长。')
         const limit = Number(data.windowTokens), reserve = Number(data.reserveTokens), days = Number(data.memoryDays)
-        if (![limit, reserve, days].every(Number.isInteger) || limit < 4096 || limit > 131072 || reserve < 256 || reserve > limit / 3 || days < 1 || days > 3650) throw new Error('窗口或记忆有效期参数无效。')
-        p.name = name; p.persona = data.persona; p.windowTokens = limit; p.reserveTokens = reserve; p.memoryDays = days; p.autoMemory = data.autoMemory === true
+        const minutes = Number(data.distillMinutes)
+        if (![limit, reserve, days, minutes].every(Number.isInteger) || limit < 4096 || limit > 131072 || reserve < 256 || reserve > limit / 3 || days < 1 || days > 3650 || minutes < 0 || minutes > 1440) throw new Error('窗口、记忆有效期或沉淀间隔参数无效。')
+        p.name = name; p.persona = data.persona; p.windowTokens = limit; p.reserveTokens = reserve; p.memoryDays = days; p.distillMinutes = minutes
         p.usage.limit = limit; p.usage.reserve = reserve
         this.refreshUsage(p)
         break
       }
       case 'compact': this.compact(); break
       case 'distill': this.distill(); break
+      case 'distill-model':
+        await this.startDistillModel(String(data.provider ?? ''), String(data.model ?? ''))
+        break
       case 'save-memory': {
         const text = requiredText(data.text, 2000)
         const existing = p.memories.find((m) => m.id === data.id)
@@ -510,7 +604,17 @@ export class AgentWorkspace {
       if (!isBusy()) {
         for (const p of this.profiles) {
           this.expire(p)
-          if (p.autoMemory && (!p.lastDistilled || Date.now() - Date.parse(p.lastDistilled) > 10 * 60_000)) this.distill(p)
+          const minutes = p.distillMinutes
+          if (minutes > 0 && (!p.lastDistilled || Date.now() - Date.parse(p.lastDistilled) > minutes * 60_000)) {
+            // 有模型就在后台做语义沉淀，没有模型（例如测试环境）退回规则抽取。
+            if (this.llm && this.lastModel) {
+              if (!this.distilling) {
+                void this.startDistillModel(this.lastModel.provider, this.lastModel.model).catch(() => {})
+              }
+            } else {
+              this.distill(p)
+            }
+          }
         }
         await this.save()
       }
@@ -568,5 +672,5 @@ export class AgentWorkspace {
     this.revision++
     await atomic(join(this.dataRoot, 'indexes', library.id + '.json'), library.files)
   }
-  dispose() { this.closed = true; this.parser?.kill() }
+  dispose() { this.closed = true; this.distillAbort?.abort(); this.parser?.kill() }
 }

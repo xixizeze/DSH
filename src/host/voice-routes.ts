@@ -33,6 +33,18 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   let recognizing = false
   let currentTurn: { id: string; controller: AbortController } | undefined
   const workspace = new AgentWorkspace()
+  workspace.connectLlm(async ({ provider, model, system, user, maxTokens, signal }) => {
+    let text = ''
+    for await (const chunk of llm.stream({
+      provider, model, system, maxTokens, signal,
+      messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+    })) {
+      signal.throwIfAborted()
+      if (chunk.type === 'text-delta' && chunk.text) text += chunk.text
+      if (chunk.type === 'finish' && chunk.reason?.kind === 'error') throw new Error('模型调用失败')
+    }
+    return text
+  })
   const agent = createAgent(llm, workspace)
   const lifecycle = new AbortController()
   let cachedDraft: { key: string; at: number; answer: { reply: string; usedClock: boolean } } | undefined
@@ -156,6 +168,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       sendJson(response, 400, { error: '思考等级无效。' })
       return
     }
+    workspace.noteModel(provider, model)
     const settings = parseSpeech(params)
     if (!settings) {
       sendJson(response, 400, { error: '语音引擎或音色配置无效。' })
@@ -248,14 +261,23 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       let localAnswer: { reply: string; usedClock: boolean } | undefined
       if (compactCommand || memoryCommand) {
         const before = workspace.active.usage.input
-        if (!draft) await workspace.command({ action: compactCommand ? 'compact' : 'distill' })
-        const after = draft ? before : workspace.active.usage.input
-        localAnswer = {
-          reply: compactCommand
-            ? `上下文已压缩：估算输入占用 ${before} → ${after} tokens，原始对话仍保留在归档里。`
-            : '记忆已整理，可以在记忆面板查看和修改。',
-          usedClock: false,
+        let reply: string
+        if (compactCommand) {
+          if (!draft) await workspace.command({ action: 'compact' })
+          const after = draft ? before : workspace.active.usage.input
+          reply = `上下文已压缩：估算输入占用 ${before} → ${after} tokens，原始对话仍保留在归档里。`
+        } else if (draft) {
+          reply = '正在整理记忆。'
+        } else {
+          try {
+            await workspace.startDistillModel(provider, model)
+            reply = '正在后台整理记忆，完成后可以在记忆面板查看新增条目。'
+          } catch {
+            await workspace.command({ action: 'distill' })
+            reply = '模型沉淀暂不可用，已用规则整理最近的自述记忆。'
+          }
         }
+        localAnswer = { reply, usedClock: false }
       }
       if (streaming) {
         response.writeHead(200, {

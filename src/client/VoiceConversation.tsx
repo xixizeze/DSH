@@ -13,6 +13,7 @@ import type { Interaction } from '../shared/contract'
 import { DshPrompt } from './DshPrompt'
 import { WorkBar } from './WorkBar'
 import { SettingsDrawer } from './SettingsDrawer'
+import { Markdown } from './Markdown'
 
 type Phase = 'idle' | 'opening' | ContinuousPhase
 
@@ -413,19 +414,19 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           }} />}
         <div className="dvp-transcript" ref={transcriptPane} aria-live="polite">
           {(turns ?? []).map((turn, index) => <React.Fragment key={index}>
-            <div className="dvp-bubble" data-side="me"><p>{turn.transcript}</p></div>
-            <div className="dvp-bubble" data-side="pet"><p>{turn.reply}</p>
+            <div className="dvp-bubble" data-side="me"><Markdown text={turn.transcript} /></div>
+            <div className="dvp-bubble" data-side="pet"><Markdown text={turn.reply} />
               {turn.interrupted && <small className="dvp-muted">回答已打断，问题已保留</small>}
               {turn.usedClock && <small className="dvp-muted">已查询本机时间</small>}
             </div>
           </React.Fragment>)}
           {(error || result?.error) && <p role="alert" className="dvp-error">{error || result?.error}</p>}
-          {result?.transcript && !result.turns && <div className="dvp-bubble" data-side="me"><p>{result.transcript}</p></div>}
+          {result?.transcript && !result.turns && <div className="dvp-bubble" data-side="me"><Markdown text={result.transcript} /></div>}
           {progress.length > 0 && <details open className="dvp-sources">
             <summary>本轮工具记录</summary>
             {progress.map((line, i) => <div key={i}>{line}</div>)}
           </details>}
-          {result?.reply && !result.turns && <div className="dvp-bubble" data-side="pet"><p>{result.reply}</p></div>}
+          {result?.reply && !result.turns && <div className="dvp-bubble" data-side="pet"><Markdown text={result.reply} /></div>}
           {!!result?.sources?.length && <details className="dvp-sources"><summary>本轮知识库来源</summary>
             {result.sources.map((source, i) => <p key={source.fileId + i}>{source.name}<br />{source.excerpt}</p>)}
           </details>}

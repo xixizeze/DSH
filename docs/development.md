@@ -1,5 +1,13 @@
 # 开发手册
 
+## 0.12.1 Markdown 渲染
+
+- 聊天气泡新增自带 Markdown 渲染器（`src/client/markdown-render.ts` + `Markdown.tsx`）：标题、列表、代码块、表格、引用、粗体/斜体/删除线、行内代码、行内换行，用户输入和模型回复共用。
+- 链接：识别 `[文字](url)`、`<url>` 和裸 URL，统一 `target="_blank" rel="noopener noreferrer"` 并拦截点击在新标签页打开；只放行 http(s)/mailto，`javascript:` 等按纯文本处理。
+- 安全：所有文本先转义，只生成白名单标签，因此可安全用于 `innerHTML`；不解析原始 HTML。
+- 流式：未闭合的代码围栏按代码块渲染、未闭合强调保持原样，半截文本不报错。
+- 验证：新增 `npm run smoke:markdown`（17 个用例 + 危险链接 + 半截输入）。
+
 ## 0.12.0 原生会话与工具
 
 - 从 voice-routes.ts 的 nativeReply 进入 native-work.ts。最终文字和确认断句的语音直接提交到同一个 DSH Agent。原生路径关闭推测请求，preview 只做文字预览，最终结果才进入语音合成。没有 agents 和 sessionPersistence 时保留简易聊天。

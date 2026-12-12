@@ -8,3 +8,4 @@ dist/
 npm_recovery_codes.txt
 *recovery*codes*
 .npmrc
+outputs/asar/

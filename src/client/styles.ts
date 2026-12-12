@@ -116,6 +116,10 @@ export const styles = `
 .dvp-head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dvp-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line);
   border-radius: 18px; background: var(--card); overflow: hidden; }
+.dvp-work { display: grid; gap: 7px; padding: 12px 16px; background: var(--inset); border-bottom: 1px solid var(--line); font-size: 13px; }
+.dvp-work .dvp-composer-row { align-items: center; flex-wrap: wrap; }
+.dvp-work select { flex: 1; min-width: 110px; max-width: 100%; }
+.dvp-work small, .dvp-work-path { color: var(--muted); overflow-wrap: anywhere; }
 .dvp-transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .dvp-chat-empty { text-align: center; margin-top: 24px; }
 .dvp-bubble { max-width: 78%; padding: 9px 12px; border-radius: 13px; font-size: 14px; line-height: 1.65;

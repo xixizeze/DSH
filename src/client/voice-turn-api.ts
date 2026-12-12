@@ -6,6 +6,7 @@ import { getJson, RequestError } from './panel-api'
 
 export interface VoiceTurnOptions {
   agentId?: string
+  workId?: string
   provider: string
   model: string
   speech: SpeechPreferences

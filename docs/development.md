@@ -1,5 +1,12 @@
 # 开发手册
 
+## 0.10.0 原生 Agent 工作模式
+
+- `src/host/native-work.ts` 通过宿主 agents 服务创建和恢复会话。会话索引在桌宠数据锚点下的 `work-sessions.json`，按人格隔离。DSH 持久化完整事件。工作模式恢复最近 40 轮文字，工具进度显示当前轮。关闭面板会中止当前请求，切换会话或卸载时释放持有的 Agent。清空聊天不会移除工作会话。
+- 原生会话不装载通用工具预设。通过 Agent 作用域内的 tools.restrict 和 guard 限制工具，只注册 pet_project。当前用户选择的目录为边界。拒绝相对路径越界、链接、隐藏项和部分敏感文件名。只读普通文本，每个文件最大 1 MiB，单次读取最多 8000 字符。搜索最多扫描 600 项，返回最多 80 项。文件名过滤无法识别正文里的秘密，测试时请使用可信且无敏感资料的目录。
+- 读取现有 Agent 的人格、画像、相关记忆和知识库作为参考。工作事件不纳入日常聊天的自动记忆沉淀。输入转写确认后才提交。默认选中最近新建的会话。最终回复展示全文，最多播报 500 个字符。停止播报不回滚已完成任务。
+- 构建后执行 `npm run smoke:work` 验证隔离、重复请求与只读路径约束，执行 `npm run smoke:ui` 验证聊天设置与记忆。真实 DSH 验收请用测试目录，先读取两个文件，重启 DSH 后追问文件名，再切换人格检查会话列表。详见 [接入设计及范围](dsh-agent-integration.md)。
+
 ## 0.9.1 流式识别设备测速
 
 - Zipformer 使用同一模型包中的 CPU INT8 或 CUDA 浮点权重。首次默认 CPU。安装 CUDA 组件后，在语音设置中运行测速，或在构建后执行 `node scripts/streaming-smoke.mjs --speech --benchmark`。该命令会更新本机测速记录，并测试中断恢复。
@@ -182,7 +189,7 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.9.1.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.10.0.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 

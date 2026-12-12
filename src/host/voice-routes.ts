@@ -1,9 +1,10 @@
+import { NativeWork, workError, type Agents } from './native-work'
 import { AgentWorkspace, ContextBudgetError } from './agent-workspace'
 import { createWorkspaceRoutes } from './workspace-routes'
 import { StreamingSpeech, writeEvent } from './streaming-output'
 import { createStreamingAsrRoutes } from './streaming-asr-routes'
 import {
-  ACCELERATION_PATH, AGENT_PATH, CANCEL_TURN_PATH, CREDENTIAL_PATH, MAX_PCM_BYTES, MAX_PERSONA_CHARS, MAX_TRANSCRIPT_CHARS,
+  WORK_PATH, ACCELERATION_PATH, AGENT_PATH, CANCEL_TURN_PATH, CREDENTIAL_PATH, MAX_PCM_BYTES, MAX_PERSONA_CHARS, MAX_TRANSCRIPT_CHARS,
   MODELS_PATH, REASONING_PATH, SAMPLE_RATE, TRANSCRIBE_PATH, TURN_PATH,
   defaultSpeech, isCloudVoice, isEndpointMode, isLocalVoice, isSpeechEngine,
   type ModelCatalog, type ModelOption, type ReasoningOptions, type SpeechPreferences, type VoiceReply,
@@ -24,7 +25,7 @@ const failure = {
   tts: '回复已生成，本机语音合成失败。可以查看文字回复。',
 }
 
-export function createVoiceRoutes(llm: LlmService, credentials: () => CredentialStore | undefined) {
+export function createVoiceRoutes(llm: LlmService, credentials: () => CredentialStore | undefined, services: () => Agents | undefined = () => undefined) {
   const acceleration = new SpeechCuda()
   const speech = new SpeechProcess(acceleration)
   const recognizer = new SpeechProcess(acceleration)
@@ -33,6 +34,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   let recognizing = false
   let currentTurn: { id: string; controller: AbortController } | undefined
   const workspace = new AgentWorkspace()
+  const work = new NativeWork(workspace, services)
   workspace.connectLlm(async ({ provider, model, system, user, maxTokens, signal }) => {
     let text = ''
     for await (const chunk of llm.stream({
@@ -50,7 +52,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   let cachedDraft: { key: string; at: number; answer: { reply: string; usedClock: boolean } } | undefined
   let busy = false
   let settingAgent = false
-  const management = createWorkspaceRoutes(workspace, () => busy || settingAgent || recognizing || online.active(),
+  const management = createWorkspaceRoutes(workspace, () => work.busy() || busy || settingAgent || recognizing || online.active(),
     (value) => { settingAgent = value; cachedDraft = undefined })
 
   const accelerationStatus: RouteHandler = async (request, response) => {
@@ -161,13 +163,18 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     const draft = streaming && query(request).get('draft') === '1'
     let output: StreamingSpeech | undefined
     const fromText = request.headers['content-type'] === 'application/json'
+    const workId = query(request).get('workId')
+    if (workId !== null && (!workId || draft || !streaming || !fromText || !requestedAgent)) {
+      sendJson(response, 400, { error: '工作模式仅接受确认后的文字。' })
+      return
+    }
     if (request.headers['x-voice-pet-request'] !== 'turn'
       || (!fromText && request.headers['content-type'] !== 'application/octet-stream')) {
       sendJson(response, 415, { error: '请求的语音格式无效。' })
       return
     }
 
-    if (busy || settingAgent) {
+    if (busy || settingAgent || work.busy()) {
       sendJson(response, 409, { error: '已有一轮语音对话正在处理。' })
       return
     }
@@ -204,7 +211,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     let stage: keyof typeof failure = 'asr'
     const client = new AbortController()
     currentTurn = { id: params.get('turnId') ?? '', controller: client }
-    const timeout = AbortSignal.timeout(90_000)
+    const timeout = AbortSignal.timeout(workId ? 180_000 : 90_000)
     const signal = AbortSignal.any([client.signal, timeout, lifecycle.signal])
     const result: VoiceReply = { transcript: '', reply: '' }
     const turnId = params.get('turnId') ?? ''
@@ -271,7 +278,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         return
       }
 
-      accepted = !draft
+      accepted = !draft && !workId
       const commandText = result.transcript.replace(/\s+/g, '')
       const negative = /不要|不用|别|无需|先不/.test(commandText)
       const compactCommand = !negative && commandText.length <= 30
@@ -279,7 +286,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       const memoryCommand = !negative && commandText.length <= 30
         && /沉淀|整理|保存/.test(commandText) && /记忆/.test(commandText)
       let localAnswer: { reply: string; usedClock: boolean } | undefined
-      if (compactCommand || memoryCommand) {
+      if (!workId && (compactCommand || memoryCommand)) {
         const before = workspace.active.usage.input
         let reply: string
         if (compactCommand) {
@@ -317,6 +324,20 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         stage = 'llm'
         // 云端识别只有整句结果：先把转写回传，界面才能显示“你说”的内容。
         if (!fromText) await writeEvent(response, { type: 'transcript', text: result.transcript }, signal)
+        if (workId) {
+          stage = 'llm'
+          result.reply = await work.reply(workId, requestedAgent!, turnId, result.transcript,
+            { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }, signal, detail => {
+              if (!response.destroyed && !signal.aborted) response.write(JSON.stringify({ type: 'work', detail }) + '\n')
+            })
+          await writeEvent(response, { type: 'text', delta: result.reply }, signal)
+          stage = 'tts'
+          if (settings.tts !== 'off') await output.push(result.reply.slice(0, 500))
+          await output.finish()
+          await writeEvent(response, { type: 'done', result }, signal)
+          response.end()
+          return
+        }
         const draftKey = JSON.stringify([workspace.activeId, workspace.revision, provider, model, reasoningEffort, result.transcript])
         const emit = async (delta: string) => {
           if (!draft) partialReply += delta
@@ -361,13 +382,17 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     } catch (error) {
       if (response.headersSent && streaming) {
         if (!response.destroyed) {
-          response.end(JSON.stringify({ type: 'error', error: client.signal.aborted ? '本轮对话已取消。' : timeout.aborted ? '处理超时。' : failure[stage] }) + '\n')
+          response.end(JSON.stringify({ type: 'error', error: client.signal.aborted ? '本轮对话已取消。' : timeout.aborted ? '处理超时。' : workId && stage === 'llm' ? workError(error) : failure[stage] }) + '\n')
         }
         client.abort()
         return
       }
       if (client.signal.aborted || lifecycle.signal.aborted) {
         sendJson(response, 410, { error: '本轮对话已取消。' })
+        return
+      }
+      if (workId) {
+        sendJson(response, 502, { error: timeout.aborted ? '工作请求超时。' : workError(error) })
         return
       }
       result.error = timeout.aborted ? '处理超时。请再试一次。'
@@ -469,7 +494,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       sendJson(response, 415, { error: 'Agent 设置请求格式无效。' })
       return
     }
-    if (busy || settingAgent) {
+    if (busy || settingAgent || work.busy()) {
       sendJson(response, 409, { error: '请在本轮处理结束后再修改人格或开启新对话。' })
       return
     }
@@ -537,6 +562,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
 
   return {
     routes: [
+      { path: WORK_PATH, handler: work.route(() => busy || settingAgent) },
       { path: ACCELERATION_PATH, handler: accelerationStatus },
       { path: MODELS_PATH, handler: catalog },
       { path: REASONING_PATH, handler: reasoning },
@@ -556,6 +582,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       listener.dispose()
       online.dispose()
       management.dispose()
+      void work.dispose().catch(() => {})
       workspace.dispose()
       acceleration.dispose()
     },

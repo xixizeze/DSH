@@ -12,8 +12,8 @@ const prior = process.env.DSH_VOICE_PET_AGENT_PATH
 process.env.DSH_VOICE_PET_AGENT_PATH = join(temp, 'agent.json')
 const bundle = await build({ stdin: { contents: `
 import React from 'react'; import { createRoot } from 'react-dom/client';
-import { WorkspacePanel } from './src/client/WorkspacePanel'; import { styles } from './src/client/styles';
-createRoot(document.getElementById('app')).render(<div className="dvp"><style>{styles}</style><div className="dvp-shell"><WorkspacePanel disabled={false} onChanged={() => {}} /></div></div>);
+import { VoicePetPanel } from './src/client/VoicePetPanel'
+createRoot(document.getElementById('app')).render(<VoicePetPanel />)
 `, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, platform: 'browser', format: 'iife' })
 const routes = new Map()
 let dispose
@@ -45,26 +45,27 @@ try {
   page.on('pageerror', (error) => errors.push(String(error)))
   const base = 'http://127.0.0.1:' + server.address().port
   await page.goto(base)
-  await page.getByLabel('切换智能体').selectOption({ label: '默认桌宠' })
-  await page.getByText('管理智能体、知识库和记忆', { exact: true }).click()
+  page.setDefaultTimeout(9000)
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('button', { name: '智能体与人格', exact: true }).click()
   await page.getByLabel('新智能体名称').fill('科研助手')
   await page.getByRole('button', { name: '创建智能体', exact: true }).click()
   await page.getByLabel('系统人格提示词').fill('你是科研伙伴，解释简洁，先给出依据。')
   await page.getByRole('button', { name: '保存智能体配置（保留会话）' }).click()
-  await page.getByRole('button', { name: '知识库与文件', exact: true }).click()
+  await page.getByRole('button', { name: '知识库', exact: true }).click()
   await page.getByLabel('知识库名称').fill('研究计划')
   await page.getByRole('button', { name: '创建 / 关联目录' }).click()
   await page.getByLabel('选择知识库').selectOption({ label: '研究计划' })
   await page.locator('input[type=file]').setInputFiles({ name: '工作计划.md', mimeType: 'text/markdown', buffer: Buffer.from('下周最紧急：周一提交博士论文修改稿。') })
   await page.getByRole('link', { name: '工作计划.md', exact: true }).waitFor({ timeout: 15_000 })
   await page.getByText('已索引', { exact: true }).waitFor()
-  await page.getByRole('button', { name: '长期记忆', exact: true }).click()
-  await page.getByLabel('主动记住').fill('我是嵌入式初学者，请从基础概念解释。')
+  await page.getByRole('button', { name: '会话记忆与画像', exact: true }).click()
+  await page.getByLabel('手动添加一条固定记忆').fill('我是嵌入式初学者，请从基础概念解释。')
   await page.getByRole('button', { name: '添加固定记忆', exact: true }).click()
   await page.getByLabel('记忆内容').waitFor()
   assert.equal(await page.getByLabel('记忆内容').inputValue(), '我是嵌入式初学者，请从基础概念解释。')
   await page.getByLabel('切换智能体').selectOption({ label: '默认桌宠' })
-  await page.getByText('暂无长期记忆。', { exact: true }).waitFor()
+  await page.getByText('暂无会话记忆。', { exact: true }).waitFor()
   await page.getByLabel('切换智能体').selectOption({ label: '科研助手' })
   await page.getByLabel('记忆内容').waitFor()
   await mkdir('outputs', { recursive: true })

@@ -124,7 +124,8 @@ export function highlight(code: string, lang: string): string {
     STRING.lastIndex = index
     const string = STRING.exec(code)
     if (string) {
-      out += span('string', string[0])
+      const isProperty = /^\s*:/.test(code.slice(index + string[0].length))
+      out += span(isProperty ? 'property' : 'string', string[0])
       index += string[0].length
       continue
     }

@@ -26,6 +26,8 @@ const cases = [
   ['code keyword', '```js\nconst a = 1\n```', '<span class="tok-keyword">const</span>'],
   ['code string', '```js\nconst a = "hi"\n```', '<span class="tok-string">&quot;hi&quot;</span>'],
   ['code comment', '```js\n// note\nconst a = 1\n```', '<span class="tok-comment">// note</span>'],
+  ['json property', '```json\n{"name": "大肥鱼", "level": 2}\n```', '<span class="tok-property">&quot;name&quot;</span>'],
+  ['json number', '```json\n{"level": 2}\n```', '<span class="tok-number">2</span>'],
   ['unclosed fence', '```\n还在流式输出', '<pre class="dvp-md-pre"><code>还在流式输出</code></pre>'],
   ['link', '[DeepSeek](https://www.deepseek.com)', '<a href="https://www.deepseek.com" target="_blank" rel="noopener noreferrer">DeepSeek</a>'],
   ['unsafe link', '[x](javascript:alert(1))', 'javascript:alert(1)'],

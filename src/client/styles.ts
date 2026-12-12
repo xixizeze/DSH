@@ -4,13 +4,19 @@ export const styles = `
   --muted: #506760; --line: #d9e5df; --teal: #1a5c4e; --primary: #155849;
   --primary-ink: #fff; --tag: #e2efe8; --alert: #8d2928; --alert-bg: #f9e8e5;
   --glow: #b2d3c4; --focus: #297d68;
+  --syn-keyword: #cf222e; --syn-string: #0a3069; --syn-number: #0550ae;
+  --syn-function: #8250df; --syn-comment: #6e7781; --syn-property: #116329;
+  --syn-tag: #116329; --syn-attr: #0550ae; --syn-operator: #0550ae;
   color: var(--ink); background: radial-gradient(ellipse at 6% 0%, var(--inset), transparent 56%), var(--paper);
   width: 100%; height: 100%; min-height: 0; overflow: auto; box-sizing: border-box;
   font-family: inherit; color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { .dvp { --paper:#141c1a; --card:#1d2724; --inset:#263831; --ink:#eef5ef;
   --muted:#acc2b7; --line:#3b5148; --teal:#a3d6c1; --primary:#a6d6c1; --primary-ink:#102d24; --tag:#30483e;
-  --alert:#ffb9b2; --alert-bg:#4a2726; --glow:#446857; --focus:#a3d6c1; color-scheme:dark; } }
+  --alert:#ffb9b2; --alert-bg:#4a2726; --glow:#446857; --focus:#a3d6c1; color-scheme:dark;
+  --syn-keyword:#ff7b72; --syn-string:#a5d6ff; --syn-number:#79c0ff;
+  --syn-function:#d2a8ff; --syn-comment:#8b949e; --syn-property:#7ee787;
+  --syn-tag:#7ee787; --syn-attr:#79c0ff; --syn-operator:#79c0ff; } }
 .dvp, .dvp * { box-sizing: border-box; }
 .dvp h1, .dvp h2, .dvp p { margin: 0; }
 .dvp-shell { max-width: 1070px; margin: 0 auto; padding: 40px clamp(18px, 5vw, 56px); }
@@ -148,15 +154,19 @@ export const styles = `
 .dvp-md pre { margin: .5em 0; padding: 10px 12px; background: color-mix(in srgb, var(--muted) 16%, transparent);
   border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
 .dvp-md pre code { background: transparent; padding: 0; font-size: .88em; }
-.dvp-md .tok-comment { color: var(--muted); font-style: italic; }
-.dvp-md .tok-keyword { color: var(--teal); font-weight: 650; }
-.dvp-md .tok-string { color: color-mix(in srgb, var(--teal) 62%, var(--muted)); }
-.dvp-md .tok-number { color: var(--focus); }
-.dvp-md .tok-function, .dvp-md .tok-class, .dvp-md .tok-tag { color: var(--focus); }
-.dvp-md .tok-operator { color: var(--muted); }
-.dvp-md .tok-add { color: var(--teal); }
-.dvp-md .tok-del { color: var(--alert); }
-.dvp-md .tok-hunk { color: var(--focus); }
+.dvp-md .tok-comment { color: var(--syn-comment); font-style: italic; }
+.dvp-md .tok-keyword { color: var(--syn-keyword); font-weight: 600; }
+.dvp-md .tok-string { color: var(--syn-string); }
+.dvp-md .tok-number { color: var(--syn-number); }
+.dvp-md .tok-function { color: var(--syn-function); }
+.dvp-md .tok-class { color: var(--syn-function); font-weight: 600; }
+.dvp-md .tok-property { color: var(--syn-property); }
+.dvp-md .tok-tag { color: var(--syn-tag); }
+.dvp-md .tok-attr { color: var(--syn-attr); }
+.dvp-md .tok-operator { color: var(--syn-operator); }
+.dvp-md .tok-add { color: var(--syn-property); }
+.dvp-md .tok-del { color: var(--syn-keyword); }
+.dvp-md .tok-hunk { color: var(--syn-function); }
 .dvp-md-path { color: var(--teal); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .dvp-md-path:hover { opacity: .8; }
 .dvp-md-math { display: inline-block; vertical-align: middle; }
@@ -166,8 +176,11 @@ export const styles = `
 .dvp-turn-divider { align-self: stretch; height: 1px; background: var(--line); margin: 7px 0; opacity: .85; }
 .dvp-md a { color: var(--teal); text-decoration: underline; text-underline-offset: 2px; }
 .dvp-md a:hover { opacity: .82; }
-.dvp-md table { border-collapse: collapse; margin: .5em 0; font-size: .95em; }
-.dvp-md th, .dvp-md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+.dvp-md-table { display: block; width: 100%; overflow-x: auto; margin: .5em auto; }
+/* 有表格时让气泡撑开到对话区宽度，表格才能铺满并居中。 */
+.dvp-bubble:has(.dvp-md-table) { width: min(78%, 100%); }
+.dvp-md table { width: 100%; border-collapse: collapse; font-size: .95em; }
+.dvp-md th, .dvp-md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
 .dvp-md th { background: color-mix(in srgb, var(--muted) 12%, transparent); font-weight: 650; }
 .dvp-md hr { border: 0; border-top: 1px solid var(--line); margin: .8em 0; }
 .dvp-md del { opacity: .7; }

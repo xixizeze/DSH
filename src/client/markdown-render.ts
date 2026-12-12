@@ -196,8 +196,8 @@ function renderTable(lines: string[], start: number): { html: string; next: numb
     index++
   }
   const cell = (tag: 'th' | 'td', text: string) => '<' + tag + '>' + renderInline(text) + '</' + tag + '>'
-  const html = '<table><thead><tr>' + head.map((text) => cell('th', text)).join('') + '</tr></thead>'
-    + '<tbody>' + rows.map((row) => '<tr>' + head.map((_, i) => cell('td', row[i] ?? '')).join('') + '</tr>').join('') + '</tbody></table>'
+  const html = '<div class="dvp-md-table"><table><thead><tr>' + head.map((text) => cell('th', text)).join('') + '</tr></thead>'
+    + '<tbody>' + rows.map((row) => '<tr>' + head.map((_, i) => cell('td', row[i] ?? '')).join('') + '</tr>').join('') + '</tbody></table></div>'
   return { html, next: index }
 }
 

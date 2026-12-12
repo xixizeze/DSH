@@ -1,6 +1,12 @@
 # 开发手册
 
-## 当前版本
+## 0.9.1 流式识别设备测速
+
+- Zipformer 使用同一模型包中的 CPU INT8 或 CUDA 浮点权重。首次默认 CPU。安装 CUDA 组件后，在语音设置中运行测速，或在构建后执行 `node scripts/streaming-smoke.mjs --speech --benchmark`。该命令会更新本机测速记录，并测试中断恢复。
+- 使用模型包内的 `test_wavs/0.wav`，按 288 ms 分块连续送入独立进程。两端各预热一次，再取三次耗时中位数。最终转写相同且 CUDA 耗时低于 CPU 的 90% 才会选用 CUDA。结果按显卡 UUID 保存在模型目录的 `zipformer-benchmark-v1.json` 中，更换显卡后需要重新测速。可通过 `DSH_VOICE_PET_DEVICE=cpu` 强制 CPU。
+- 开启本机连续会话后自动预热。CUDA 失败时在 CPU 上重放本轮音频，超长发言的回退边界见 [流式链路](streaming.md)。本次没有调整断句或合并停顿的时间。
+
+## 早期版本
 
 `0.7.0` 增加 Windows x64 的 NVIDIA CUDA 自动推理，支持模型思考等级选择、连续语音对话和手动录音，本机与 DeepSeek 云端的识别、合成可独立切换。`0.7.1` 补齐插件管理器的展示信息（标题、描述、图标）和发布元数据。兼容目标为 Windows 桌面版 DSH `0.2.2-rc.5`（程序文件版本 `0.2.2.0`）。基线标签 `v0.1.0` 保留了只有 Host、麦克风和测试音检查的版本。
 
@@ -176,7 +182,7 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.9.0.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.9.1.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 

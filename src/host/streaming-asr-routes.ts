@@ -1,10 +1,19 @@
 import { STREAM_ASR_PATH, VAD_FRAME_BYTES } from '../shared/contract'
 import { acceptLocal, query, readBody, sendJson, type RouteHandler } from './http'
 import { SpeechProcess } from './speech-process'
+import { StreamingDevice } from './streaming-device'
+import type { SpeechCuda } from './speech-cuda'
 
-export function createStreamingAsrRoutes() {
-  // Online state must stay in one CPU worker; never retry one frame on a fresh CUDA stream.
+export function createStreamingAsrRoutes(acceleration: SpeechCuda) {
+  const device = new StreamingDevice(acceleration)
   const worker = new SpeechProcess()
+  let warming: Promise<void> | undefined
+  function warmup() {
+    if (session || warming || device.testing || !ready()) return
+    const signal = AbortSignal.any([lifecycle.signal, AbortSignal.timeout(15_000)])
+    warming = device.device().then(gpu => worker.runOnline(Buffer.alloc(VAD_FRAME_BYTES), true, true, signal, gpu))
+      .then(() => {}, () => worker.stop()).finally(() => { warming = undefined })
+  }
   const lifecycle = new AbortController()
   let session: { id: string; sequence: number; seen: number; busy: boolean } | undefined
   const ready = () => worker.available('onlineAsr')
@@ -17,7 +26,7 @@ export function createStreamingAsrRoutes() {
       sendJson(response, 400, { error: '流式识别会话无效。' }); return
     }
     if (close) {
-      if (session?.id === id) { session = undefined; worker.stop() }
+      if (session?.id === id) { session = undefined; if (!warming) worker.stop() }
       sendJson(response, 200, {}); return
     }
     if (!ready()) {
@@ -49,13 +58,16 @@ export function createStreamingAsrRoutes() {
       if (!pcm || pcm.length % 2 || (!pcm.length && !final)) throw new Error('音频帧格式无效。')
       signal.throwIfAborted()
       if (session !== current) throw new Error('识别已取消。')
-      const transcript = await worker.run({ operation: 'online-asr', audio: pcm.toString('base64'), reset: sequence === 0, final }, signal)
+      if (sequence === 0) await warming
+      const gpu = sequence === 0 ? await device.device() : undefined
+      if (session !== current) throw new Error('识别已取消。')
+      const transcript = await worker.runOnline(pcm, sequence === 0, final, signal, gpu)
       current.sequence++
       current.seen = Date.now()
       if (final) session = undefined
       sendJson(response, 200, { transcript, final, sequence })
     } catch {
-      if (session === current) { session = undefined; worker.stop() }
+      if (session === current) { session = undefined; if (!warming) worker.stop() }
       sendJson(response, 502, { error: '流式识别中断，请重新说一次。' })
     } finally {
       current.busy = false
@@ -69,7 +81,8 @@ export function createStreamingAsrRoutes() {
   }, 3000)
   reap.unref()
   return {
-    ready, active: () => !!session, routes: [{ path: STREAM_ASR_PATH, handler }],
+    resetFallback: () => worker.resetOnlineFallback(),
+    ready, device, warmup, hardware: () => worker.hardware(), active: () => !!session, routes: [{ path: STREAM_ASR_PATH, handler }],
     dispose() { lifecycle.abort(); clearInterval(reap); session = undefined; worker.stop() },
   }
 }

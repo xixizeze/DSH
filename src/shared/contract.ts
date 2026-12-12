@@ -4,9 +4,14 @@ export const HEALTH_PATH = '/voice-pet/v1/health'
 export const ACCELERATION_PATH = '/voice-pet/v1/acceleration'
 export type LocalSpeechDevice = 'cpu' | 'cuda'
 
+export interface StreamTiming { cpuMs: number; cudaMs: number; selected: LocalSpeechDevice }
+
 export interface AccelerationStatus {
   state: 'cpu-only' | 'forced-cpu' | 'missing-libraries' | 'available' | 'installing' | 'ready' | 'install-failed'
   gpu?: string
+  online?: LocalSpeechDevice
+  onlineFallback?: boolean
+  timing?: StreamTiming
   asr?: LocalSpeechDevice
   tts?: LocalSpeechDevice
   asrFallback?: boolean

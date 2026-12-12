@@ -16,7 +16,7 @@ npm pack
 
 将生成的插件包安装到 DSH 并重新加载插件，在「语音识别」选择本机，刷新模型后开启连续对话。保留「说话打断播报」选项为开启。安装模型的用户和 DSH 运行用户应一致，或通过 `DSH_VOICE_PET_MODELS` 指定同一个目录。
 
-`setup:models` 新增中英双语 Streaming Zipformer；原有 SenseVoice 用于手动录音，Kokoro 用于本机播报。在线 ASR 当前固定使用 CPU，独立于原有离线 ASR/TTS 的 CUDA 回退逻辑，避免回退时丢失在线识别状态。模型首次加载仍有冷启动时间。
+`setup:models` 新增中英双语 Streaming Zipformer；原有 SenseVoice 用于手动录音，Kokoro 用于本机播报。在线 ASR 默认使用 CPU，支持通过本机测速启用 CUDA。开启本机连续对话时会在首个检测帧到达后预热 Zipformer，真实语音从新流开始。每轮固定设备。CUDA 模式只在内存中保留本轮最多 60 秒的音频，以便故障时从头交给 CPU 重识别。超过 60 秒仍能继续说话，此时会释放回放缓存，若显卡故障需重说本轮。
 
 ## 音频与识别
 

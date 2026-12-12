@@ -55,7 +55,7 @@ export async function startContinuousVoice(settings: Settings, signal: AbortSign
   const context = new AudioContext({ latencyHint: 'interactive' })
   const ready = context.resume()
   void ready.catch(() => {})
-  const listenPath = LISTEN_PATH + '?' + new URLSearchParams({ session: crypto.randomUUID() })
+  const listenPath = LISTEN_PATH + '?' + new URLSearchParams({ session: crypto.randomUUID(), asr: settings.speech.asr })
   const queue: ArrayBuffer[] = []
   let checking = false
   let stream: MediaStream | undefined

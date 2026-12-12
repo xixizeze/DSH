@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import files from './model-files.json'
 import { speechModelRoot, type CudaWorker, type SpeechCuda } from './speech-cuda'
-import type { LocalSpeechDevice } from '../shared/contract'
+import { SAMPLE_RATE, type LocalSpeechDevice } from '../shared/contract'
 
 export type SpeechRequest = { operation: 'online-asr'; audio: string; reset: boolean; final: boolean } | { operation: 'asr' | 'vad'; audio: string } | { operation: 'tts'; text: string; voice: number }
 export type SpeechResult = { value: string } | { error: string }
@@ -17,6 +17,9 @@ export class SpeechProcess {
   private cudaChild = false
   private nativeStderr = ''
   private cudaFailed = false
+  private onlineCuda?: CudaWorker
+  private replay?: Buffer[]
+  private replayBytes = 0
   private lastDevice?: LocalSpeechDevice
 
   readonly root = speechModelRoot()
@@ -32,16 +35,60 @@ export class SpeechProcess {
     return asset.required.every((file) => existsSync(join(this.root, asset.folder, file)))
   }
 
-  async run(request: SpeechRequest, signal: AbortSignal): Promise<string> {
+  resetOnlineFallback() {
+    this.cudaFailed = false
+    this.lastDevice = undefined
+  }
+
+  // Pin the backend for an utterance. A new worker must replay from the start.
+  async runOnline(pcm: Buffer, reset: boolean, final: boolean, signal: AbortSignal, gpu?: CudaWorker) {
+    signal.throwIfAborted()
+    if (reset) {
+      this.onlineCuda = this.cudaFailed ? undefined : gpu
+      this.replay = this.onlineCuda ? [] : undefined
+      this.replayBytes = 0
+    }
+    const request = { operation: 'online-asr' as const, audio: pcm.toString('base64'), reset, final }
+    if (this.onlineCuda) {
+      this.replayBytes += pcm.length
+      if (this.replayBytes > 60 * SAMPLE_RATE * 2) this.replay = undefined
+      this.replay?.push(pcm)
+      try {
+        const value = await this.onGpu(request, signal, this.onlineCuda)
+        this.lastDevice = 'cuda'
+        if (final) this.replay = undefined
+        return value
+      } catch (error) {
+        signal.throwIfAborted()
+        const frames = this.replay
+        if (!this.onlineCuda) throw error // Cancelled by the session owner.
+        this.stop()
+        this.cudaFailed = true
+        if (!frames) throw error
+        request.reset = true
+        request.audio = Buffer.concat(frames).toString('base64')
+      }
+    }
+    const value = await this.invoke(request, signal)
+    this.lastDevice = 'cpu'
+    return value
+  }
+
+  private async onGpu(request: SpeechRequest, signal: AbortSignal, cuda: CudaWorker) {
+    const output = await this.invoke(request, AbortSignal.any([signal, AbortSignal.timeout(18_000)]), cuda)
+    if (/Failed to enable CUDA|fallback to cpu|CUDA provider is disabled/i.test(this.nativeStderr)) {
+      throw new Error('语音模型未启用 CUDA。')
+    }
+    return output
+  }
+
+  async run(request: Exclude<SpeechRequest, { operation: 'online-asr' }>, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted()
     const cuda = request.operation !== 'vad' && !this.cudaFailed ? await this.acceleration?.worker() : undefined
     signal.throwIfAborted()
     if (cuda) {
       try {
-        const output = await this.invoke(request, AbortSignal.any([signal, AbortSignal.timeout(18_000)]), cuda)
-        if (/Failed to enable CUDA|fallback to cpu|CUDA provider is disabled/i.test(this.nativeStderr)) {
-          throw new Error('语音模型未启用 CUDA。')
-        }
+        const output = await this.onGpu(request, signal, cuda)
         if (request.operation !== 'asr' || output) this.lastDevice = 'cuda'
         return output
       } catch {
@@ -71,7 +118,7 @@ export class SpeechProcess {
       }
       const onError = (error: Error) => {
         if (!cleanup()) return
-        if (this.child === child) this.stop()
+        if (this.child === child) this.stopChild()
         reject(error)
       }
       const onExit = () => onError(new Error('语音子进程已退出。'))
@@ -96,6 +143,12 @@ export class SpeechProcess {
   }
 
   stop(): void {
+    this.onlineCuda = undefined
+    this.replay = undefined
+    this.stopChild()
+  }
+
+  private stopChild(): void {
     const child = this.child
     this.child = undefined
     this.cudaChild = false
@@ -108,7 +161,7 @@ export class SpeechProcess {
   }
 
   private start(cuda?: CudaWorker): ChildProcess {
-    this.stop()
+    this.stopChild()
     const args = cuda ? [this.root, cuda.folder] : [this.root]
     const child = fork(workerPath, args, {
       execPath: this.nodeExecutable(),
@@ -119,7 +172,7 @@ export class SpeechProcess {
       ...(cuda ? { env: { ...process.env, PATH: cuda.path, CUDA_VISIBLE_DEVICES: cuda.gpu.uuid } } : {}),
     })
     child.on('error', () => {
-      if (this.child === child) this.stop()
+      if (this.child === child) this.stopChild()
     })
     this.child = child
     this.cudaChild = !!cuda

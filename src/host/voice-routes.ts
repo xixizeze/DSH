@@ -28,8 +28,8 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   const acceleration = new SpeechCuda()
   const speech = new SpeechProcess(acceleration)
   const recognizer = new SpeechProcess(acceleration)
-  const listener = createListenRoutes()
-  const online = createStreamingAsrRoutes()
+  const online = createStreamingAsrRoutes(acceleration)
+  const listener = createListenRoutes(online.warmup)
   let recognizing = false
   let currentTurn: { id: string; controller: AbortController } | undefined
   const workspace = new AgentWorkspace()
@@ -60,10 +60,26 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       sendJson(response, 415, { error: 'GPU 组件请求格式无效。' })
       return
     }
-    const status = installing ? await acceleration.startInstall() : await acceleration.status()
+    const test = installing && query(request).get('test') === 'zipformer'
+    if (test) {
+      if (busy || recognizing || online.active() || online.device.testing) {
+        sendJson(response, 409, { error: '请在对话空闲时测速。' })
+        return
+      }
+      try {
+        await online.device.benchmark(AbortSignal.any([lifecycle.signal, AbortSignal.timeout(60_000)]))
+        if (!online.active()) online.resetFallback()
+      } catch (error) {
+        sendJson(response, 503, { error: error instanceof Error && !('code' in error) ? error.message : '测速失败，请检查模型与样本文件。' })
+        return
+      }
+    }
+    const status = installing && !test ? await acceleration.startInstall() : await acceleration.status()
+    const stream = online.hardware()
     const asr = recognizer.hardware()
     const tts = speech.hardware()
     sendJson(response, status.state === 'installing' && installing ? 202 : 200, {
+      online: stream.device, onlineFallback: stream.fallback, timing: await online.device.timing(),
       ...status, asr: asr.device, tts: tts.device, asrFallback: asr.fallback, ttsFallback: tts.fallback,
     })
   }

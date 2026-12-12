@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { readFile, mkdtemp, rm } from 'node:fs/promises'
 import { join, dirname, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { homedir, tmpdir } from 'node:os'
 import { build } from 'esbuild'
 
@@ -275,7 +276,23 @@ try {
       i += 8 + n + (n % 2)
     }
     assert.ok(pcm)
+    if (process.argv.includes('--benchmark')) {
+      const result = await fetch(base + '/voice-pet/v1/acceleration?test=zipformer', {
+        method: 'POST', headers: { 'X-Voice-Pet-Request': 'accelerator' },
+      })
+      const status = await result.json()
+      assert.equal(result.status, 200, JSON.stringify(status))
+      const { cpuMs, cudaMs, selected } = status.timing
+      assert.ok(cpuMs > 0 && cudaMs > 0)
+      assert.equal(selected, cudaMs < cpuMs * 0.9 ? 'cuda' : 'cpu')
+      console.log('Zipformer measurements', status.timing)
+    }
     const session = '11111111-1111-1111-1111-111111111111'
+    const listen = base + '/voice-pet/v1/listen?session=' + session + '&asr=local'
+    const headers = { 'X-Voice-Pet-Request': 'listen', 'Content-Type': 'application/octet-stream' }
+    const prewarm = await fetch(listen, { method: 'POST', headers, body: Buffer.alloc(3072) })
+    assert.equal(prewarm.status, 200)
+    assert.equal((await prewarm.json()).speech, false)
     let partialBeforeEnd = false, previous = '', sequence = 0
     for (let offset = 0; offset < pcm.length; offset += 9216) {
       const final = offset + 9216 >= pcm.length
@@ -288,9 +305,36 @@ try {
       if (result.transcript && !final) partialBeforeEnd = true
       previous = result.transcript
     }
+    assert.equal((await fetch(listen, { method: 'DELETE', headers })).status, 200)
     assert.equal(partialBeforeEnd, true, 'Native ASR must produce text before audio ends')
     assert.ok(previous.length > 0)
+    const devices = await (await fetch(base + '/voice-pet/v1/acceleration')).json()
+    assert.equal(devices.online, devices.timing?.selected ?? 'cpu')
+    console.log('Online backend', devices.online)
     console.log('Native online ASR partial/final passed: ' + previous)
+    if (process.argv.includes('--benchmark')) {
+      // Drop only the test worker midway. CPU recovery must include the first half.
+      const probe = join(resolve('dist'), 'stream-probe-' + process.pid + '.mjs')
+      await build({
+        stdin: { contents: "export { SpeechProcess } from './src/host/speech-process'; export { SpeechCuda } from './src/host/speech-cuda'", resolveDir: resolve('.') },
+        platform: 'node', bundle: true, format: 'esm', outfile: probe,
+      })
+      try {
+        const { SpeechProcess, SpeechCuda } = await import(pathToFileURL(probe).href)
+        const worker = new SpeechProcess()
+        const gpu = await new SpeechCuda().worker()
+        const signal = AbortSignal.timeout(30000)
+        try {
+          await worker.runOnline(pcm.subarray(0, 147456), true, false, signal, gpu)
+          assert.equal(worker.hardware().device, 'cuda')
+          worker.stopChild()
+          const recovered = await worker.runOnline(pcm.subarray(147456), false, true, signal)
+          assert.deepEqual(worker.hardware(), { device: 'cpu', fallback: true })
+          assert.equal(recovered, previous)
+          console.log('Native Zipformer CUDA interruption and CPU replay passed.')
+        } finally { worker.stop() }
+      } finally { await rm(probe, { force: true }) }
+    }
     const local = []
     for await (const event of events(await send('native-tts', '', 'local'))) local.push(event)
     const audioChunks = local.filter((event) => event.type === 'audio')

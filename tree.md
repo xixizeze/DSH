@@ -35,6 +35,7 @@ dsh_plg/
 │   ├── silero_vad.onnx
 │   └── SILERO-VAD-LICENSE
 ├── docs/
+│   ├── dsh-agent-integration.md
 │   └── development.md
 ├── scripts/
 │   ├── build.mjs
@@ -65,6 +66,7 @@ dsh_plg/
     │   ├── listen-routes.ts
     │   ├── model-files.json
     │   ├── speech-cuda.ts
+    │   ├── streaming-device.ts
     │   ├── speech-process.ts
     │   ├── speech-worker.ts
     │   ├── voice-routes.ts
@@ -91,6 +93,7 @@ dsh_plg/
 | [locale/en.json](locale/en.json) | 英文标题和描述，其他语言回退到这里 | 改英文文案时 |
 | [assets/silero_vad.onnx](assets/silero_vad.onnx) | 包内的人声检测模型，用于连续模式 | 升级 Silero 模型版本时 |
 | [assets/SILERO-VAD-LICENSE](assets/SILERO-VAD-LICENSE) | 模型自带的 MIT 许可 | 更换模型来源时 |
+| [docs/dsh-agent-integration.md](docs/dsh-agent-integration.md) | 从 QQ 机器人借鉴 DSH 原生会话、工具调用与审批的接入方案 | 开发桌宠工作模式时 |
 | [docs/development.md](docs/development.md) | 本地开发、真实 DSH 安装联调、故障定位及下一阶段说明 | 联调方式或研发阶段变化时 |
 | [scripts/build.mjs](scripts/build.mjs) | 打包 Host 和客户端。前端包在运行时使用 DSH 提供的 React | 源码入口、产物路径或 DSH 客户端加载方式变化时 |
 | [scripts/setup-models.mjs](scripts/setup-models.mjs) | 下载、校验和解包本机模型 | 更新模型下载流程时 |
@@ -118,6 +121,7 @@ dsh_plg/
 | [src/host/wave.ts](src/host/wave.ts) | 将 PCM 封装成 WAV，供上传或播报 | 改容器格式时 |
 | [src/host/model-files.json](src/host/model-files.json) | 记录 ASR/TTS 的版本目录、校验值和所需文件 | 更换语音模型时 |
 | [src/host/speech-cuda.ts](src/host/speech-cuda.ts) | 检测 NVIDIA GPU、查找 CUDA 库并下载验证独立推理环境 | 更新加速支持或浮点模型时 |
+| [src/host/streaming-device.ts](src/host/streaming-device.ts) | 用自带音频测试 Zipformer，按显卡保存测速结果 | 调整流式 CPU / CUDA 选择策略时 |
 | [src/host/speech-process.ts](src/host/speech-process.ts) | 启动、复用和取消语音子进程，CUDA 失败时回退 CPU | 改推理隔离、超时或取消行为时 |
 | [src/host/speech-worker.ts](src/host/speech-worker.ts) | 用 sherpa-onnx 运行人声检测、本机识别和合成 | 改 ASR/TTS 引擎、参数或音色时 |
 | [src/host/voice-routes.ts](src/host/voice-routes.ts) | 提供模型列表、思考等级、转写、整轮文本、取消、TTS 和 Agent 接口 | 改模型选择、错误处理或对话顺序时 |
@@ -135,4 +139,4 @@ dsh_plg/
 | `dist/client.js` | `npm run build` 生成的客户端入口，DSH 的客户端模块加载器加载它 |
 | `dist/microphone.js` | `npm run build` 生成的实时麦克风 AudioWorklet 脚本 |
 | `dist/speech-worker.js` | `npm run build` 生成的本机语音推理子进程入口 |
-| `dsh-voice-pet-0.9.0.tgz` | `npm pack` 生成的安装归档，改版本后文件名也会变化 |
+| `dsh-voice-pet-0.9.1.tgz` | `npm pack` 生成的安装归档，改版本后文件名也会变化 |

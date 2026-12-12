@@ -8,7 +8,7 @@ const model = new URL('../assets/silero_vad.onnx', import.meta.url)
 const worklet = new URL('./microphone.js', import.meta.url)
 const leaseMs = 6000
 
-export function createListenRoutes() {
+export function createListenRoutes(warmup: () => void) {
   const detector = new SpeechProcess()
   const lifecycle = new AbortController()
   let lease: { id: string; seen: number; inFlight: boolean } | undefined
@@ -56,6 +56,7 @@ export function createListenRoutes() {
     }
     if (lease?.id !== id || now - lease.seen >= leaseMs) {
       detector.stop()
+      if (query(request).get('asr') === 'local') warmup()
       lease = { id, seen: now, inFlight: false }
     }
     const current = lease

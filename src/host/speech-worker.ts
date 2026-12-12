@@ -180,6 +180,7 @@ function speak(text: string, voice: number): string {
   return encodeWav(pcm, audio.sampleRate).toString('base64')
 }
 
+const weights = files.onlineAsr.required.map(name => cuda ? name.replace('.int8.', '.') : name)
 let onlineRecognizer: OnlineRecognizer | undefined
 let onlineStream: OnlineStream | undefined
 function transcribeOnline(audio: string, reset: boolean, final: boolean): string {
@@ -188,11 +189,11 @@ function transcribeOnline(audio: string, reset: boolean, final: boolean): string
     featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
     modelConfig: {
       transducer: {
-        encoder: join(folder, files.onlineAsr.required[0]),
-        decoder: join(folder, files.onlineAsr.required[1]),
-        joiner: join(folder, files.onlineAsr.required[2]),
+        encoder: join(folder, weights[0]),
+        decoder: join(folder, weights[1]),
+        joiner: join(folder, weights[2]),
       },
-      tokens: join(folder, 'tokens.txt'), numThreads: 2, provider: 'cpu', modelType: 'zipformer',
+      tokens: join(folder, 'tokens.txt'), numThreads: 2, provider, modelType: 'zipformer',
     },
     decodingMethod: 'greedy_search', enableEndpoint: false,
   })

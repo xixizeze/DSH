@@ -116,7 +116,7 @@ export const styles = `
 .dvp-head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dvp-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line);
   border-radius: 18px; background: var(--card); overflow: hidden; }
-.dvp-work { display: grid; gap: 7px; padding: 12px 16px; background: var(--inset); border-bottom: 1px solid var(--line); font-size: 13px; }
+.dvp-work { max-height: 42%; overflow: auto; overflow-wrap: anywhere; display: grid; gap: 7px; padding: 12px 16px; background: var(--inset); border-bottom: 1px solid var(--line); font-size: 13px; }
 .dvp-work .dvp-composer-row { align-items: center; flex-wrap: wrap; }
 .dvp-work select { flex: 1; min-width: 110px; max-width: 100%; }
 .dvp-work small, .dvp-work-path { color: var(--muted); overflow-wrap: anywhere; }

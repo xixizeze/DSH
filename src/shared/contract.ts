@@ -95,6 +95,7 @@ export interface SpeechAvailability {
 }
 
 export interface ModelCatalog {
+  project?: WorkItem
   agentId?: string
   provider: string
   providers: ModelOption[]
@@ -126,7 +127,7 @@ export interface VoiceReply extends AgentTurn {
 export const STREAM_ASR_PATH = '/voice-pet/v1/stream-asr'
 export const WORK_PATH = '/voice-pet/v1/work'
 export interface WorkItem { id: string; cwd: string; title: string }
-export interface WorkState { error?: string; items: WorkItem[]; selected?: string; history: AgentTurn[] }
+export interface WorkState { linked?: string; error?: string; items: WorkItem[]; selected?: string; history: AgentTurn[] }
 export type TurnEvent =
   | { type: 'work'; detail: string }
   | { type: 'transcript'; text: string }

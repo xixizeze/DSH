@@ -1,18 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { WORK_PATH, type WorkState } from '../shared/contract'
+import { WORK_PATH, type WorkItem, type WorkState } from '../shared/contract'
 import { describeError, getJson } from './panel-api'
 
-export function WorkBar({ agentId, state, disabled, change, lock }: {
-  agentId: string; state?: WorkState; disabled: boolean; lock: (locked: boolean) => void; change: (next?: WorkState) => void
+export function WorkBar({ agentId, disabled, change }: {
+  agentId: string; disabled: boolean; change: (project?: WorkItem) => void
 }) {
   const [cwd, setCwd] = useState('')
-  const [editing, setEditing] = useState(false)
+  const [state, setState] = useState<WorkState>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const active = useRef<AbortController | undefined>(undefined)
-  const selected = state?.items.find(x => x.id === state.selected)
 
-  async function load(action: 'create' | 'list', id?: string) {
+  async function load(action: 'create' | 'list' | 'bind' | 'unbind', id?: string) {
     active.current?.abort()
     const controller = new AbortController()
     active.current = controller
@@ -25,39 +24,39 @@ export function WorkBar({ agentId, state, disabled, change, lock }: {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]),
       })
       if (controller.signal.aborted) return
-      change(data)
-      setEditing(!data.items.length)
-      setCwd(data.items.find(x => x.id === data.selected)?.cwd ?? '')
+      setState(data)
+      if (action !== 'list') change(data.items.find(x => x.id === data.linked))
     } catch (cause) {
       if (!controller.signal.aborted) setError(describeError(cause))
     } finally { if (!controller.signal.aborted) setLoading(false) }
   }
 
-  useEffect(() => { lock(loading || editing) }, [loading, editing])
   useEffect(() => {
-    change()
     void load('list')
     return () => active.current?.abort()
   }, [agentId])
 
+  const blocked = disabled || loading
   return <div className="dvp-work">
-    <div className="dvp-composer-row">
-      <strong>只读工作区</strong>
-      {!!selected && <select aria-label="工作会话" value={selected.id} disabled={disabled || loading || editing}
-        onChange={e => void load('list', e.target.value)}>
-        {state?.items.map((x, i) => <option key={x.id} value={x.id}>{(state.items.length - i) + ' · ' + x.title + ' · ' + x.cwd}</option>)}
-      </select>}
-      {!editing && selected && <button disabled={disabled || loading} onClick={() => setEditing(true)}>新建会话</button>}
-      {loading && <span>正在打开会话…</span>}
-    </div>
-    {editing ? <form className="dvp-composer-row" onSubmit={e => { e.preventDefault(); if (cwd.trim()) void load('create') }}>
+    <strong>聊天中的项目访问 · 只读</strong>
+    <small>绑定后，文字和连续语音都能按需查阅项目。相关文件片段会发给所选模型，回答会进入聊天和记忆。请选不含敏感资料的目录。</small>
+    <form className="dvp-composer-row" onSubmit={e => { e.preventDefault(); if (!blocked && cwd.trim()) void load('create') }}>
       <input className="dvp-text-input" value={cwd} onChange={e => setCwd(e.target.value)}
-        disabled={disabled || loading} aria-label="工作目录" placeholder="粘贴本地项目目录，如 E:\MyDIY\dsh_plg" />
-      <button className="dvp-primary" disabled={disabled || loading || !cwd.trim()}>创建</button>
-      {selected && <button type="button" disabled={loading} onClick={() => setEditing(false)}>取消</button>}
-    </form> : selected && <span className="dvp-work-path">{selected.cwd}</span>}
-    <small>可浏览、读取和搜索项目文本。文件片段和相关记忆会发给所选模型，工作记录由 DSH 保存。请选择不含敏感信息的目录。</small>
-    {(error || state?.error) && <div className="dvp-error" role="alert">{error || state?.error}
-      <button disabled={disabled || loading} onClick={() => void load('list', state?.selected)}>重试</button></div>}
+        disabled={blocked} aria-label="工作目录" placeholder="本机项目目录，如 E:\MyDIY\dsh_plg" />
+      <button className="dvp-primary" disabled={blocked || !cwd.trim()}>绑定目录</button>
+    </form>
+    {!!state?.items.length && <div className="dvp-composer-row">
+      <select aria-label="已保存的项目" value={state.selected} disabled={blocked} onChange={e => void load('list', e.target.value)}>
+        {state.items.map(x => <option key={x.id} value={x.id}>{x.id === state.linked ? '当前 · ' : ''}{x.cwd} · {x.title}</option>)}
+      </select>
+      {state.selected !== state.linked && <button disabled={blocked} onClick={() => void load('bind', state.selected)}>使用此项目</button>}
+      {state.linked && <button disabled={blocked} onClick={() => void load('unbind')}>解除绑定</button>}
+      <button disabled={blocked} onClick={() => void load('list', state.selected)}>查看任务记录</button>
+    </div>}
+    {loading && <small>正在读取项目…</small>}
+    {(error || state?.error) && <div className="dvp-error" role="alert">{error || state?.error}</div>}
+    {!!state?.history.length && <details open><summary>项目任务记录</summary>
+      {state.history.map((turn, i) => <div key={i}><strong>{turn.transcript}</strong><p>{turn.reply}</p></div>)}
+    </details>}
   </div>
 }

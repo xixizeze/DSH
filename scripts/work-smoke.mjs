@@ -60,7 +60,20 @@ const ctx = {
   effect(fn) { dispose = fn() },
   webServer: { register({ path, handler }) { routes.set(path, handler); return () => routes.delete(path) } },
   get: name => ({ agents, sessionPersistence: {} })[name],
-  llm: { listProviders: () => [{ id: 'test' }], listModels: async () => [{ id: 'flash' }] },
+  llm: { listProviders: () => [{ id: 'test' }], listModels: async () => [{ id: 'flash' }],
+    async *stream({ messages, tools }) {
+      const question = messages.at(-1).content[0].text
+      if (question === 'Read README.md') {
+        assert.ok(tools.some(t => t.name === 'ask_project_agent'))
+        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'project-1', name: 'ask_project_agent', arguments: '{}' } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      } else {
+        if (question === 'follow-up') assert.ok(messages.some(m => m.role === 'assistant' && m.content[0].text === 'quartz'))
+        yield { type: 'text-delta', text: 'hello' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    },
+  },
 }
 const server = createServer((req, res) => routes.get(req.url.split('?')[0])(req, res))
 try {
@@ -92,6 +105,19 @@ try {
   await (await post(path, body)).text()
   assert.equal(calls, 1)
   assert.equal((await catalog()).agent.turns.length, 0)
+  const normal = () => 'turn?' + new URLSearchParams({ stream: 1, provider: 'test', model: 'flash', agentId,
+    projectId: item.selected, turnId: randomUUID(), tts: 'off', asr: 'off' })
+  assert.equal((await catalog()).project.id, item.selected)
+  await (await post(normal(), { transcript: 'hi' })).text()
+  await (await post(normal() + '&draft=1', body)).text()
+  assert.equal(calls, 1, 'Neither casual chat nor speculative transcription may open a task')
+  const applied = await (await post(normal(), body)).text()
+  assert.match(applied, /"type":"work"/)
+  assert.equal(calls, 2)
+  const followup = await (await post(normal(), { transcript: 'follow-up' })).text()
+  assert.match(followup, /"reply":"hello"/)
+  assert.equal(calls, 2)
+  assert.deepEqual((await catalog()).agent.turns.map(x => x.reply), ['hello', 'quartz', 'hello'])
   const workspace = async data => {
     for (let attempt = 0; attempt < 20; attempt++) {
       const res = await post('workspace', data)
@@ -107,15 +133,24 @@ try {
   await workspace({ action: 'save-memory', text: '会话隔离测试', pinned: true })
   const other = await workspace({ action: 'create-agent', name: '第二个智能体' })
   assert.notEqual(other.activeId, agentId)
+  assert.equal((await catalog()).project, undefined)
   assert.deepEqual((await (await post('work', { action: 'list', agentId: other.activeId })).json()).items, [])
   assert.equal((await post(path, body)).status, 412)
   const home = await workspace({ action: 'switch-agent', id: agentId })
   assert.ok(home.agent.memories.some(m => m.text === '会话隔离测试'))
   dispose()
   apply(ctx)
-  const restored = await (await post('work', { action: 'list', agentId })).json()
+  assert.equal((await catalog()).project.id, item.selected)
+  const restored = await (await post('work', { action: 'list', agentId, id: item.selected })).json()
   assert.equal(restored.history[0].reply, 'quartz')
   assert.equal(resumed, 1)
+  await post('work', { action: 'unbind', agentId })
+  assert.equal((await catalog()).project, undefined)
+  assert.equal((await post(normal(), body)).status, 412)
+  assert.equal((await post(path, body)).status, 412)
+  assert.equal(calls, 2)
+  await post('work', { action: 'bind', agentId, id: item.selected })
+  assert.equal((await catalog()).project.id, item.selected)
   assert.equal((await post('work', { action: 'list', agentId: randomUUID() })).status, 400)
   console.log('Native work contract passed: scoped tools, file boundaries, drafts, duplicate requests, chat isolation and resume.')
 } finally {

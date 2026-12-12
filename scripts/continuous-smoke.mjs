@@ -42,11 +42,13 @@ globalThis.fetch = async (path, options = {}) => {
     return Response.json({})
   }
   if (url.pathname.endsWith('/turn')) {
+    assert.equal(url.searchParams.get('projectId'), 'bound-project')
     const state = { id: url.searchParams.get('turnId'), draft: url.searchParams.get('draft') === '1', signal: options.signal }
     turnRequests.push(state)
     return new Response(new ReadableStream({
       start(controller) {
         state.output = controller
+        if (!state.draft) controller.enqueue(encoder.encode(JSON.stringify({ type: 'work', detail: '读取文件' }) + '\n'))
         controller.enqueue(encoder.encode(JSON.stringify({ type: 'text', delta: '回答。' }) + '\n'))
         if (!state.draft) {
           // Two queued chunks: only the first may start before barge-in.
@@ -60,8 +62,10 @@ globalThis.fetch = async (path, options = {}) => {
 }
 const controller = new AbortController()
 let phase = ''
+const progress = []
 await startContinuousVoice({
   provider: 'test', model: 'test', speech: { asr: 'local', tts: 'local', localVoice: 48, cloudVoice: 'stella', endpoint: 'short' },
+  projectId: 'bound-project', progress: detail => progress.push(detail),
   interrupt: true, getReasoningEffort() {}, phase(value) { phase = value },
   result(value) { results.push(value) }, error(error) { errors.push(error) }, disconnected(error) { errors.push(error) },
 }, controller.signal)
@@ -92,6 +96,7 @@ try {
   assert.equal(turnRequests[0].signal.aborted, true, 'Endpoint must cancel obsolete draft')
   assert.equal(asrRequests.at(-1).final, true)
   assert.equal(phase, 'speaking')
+  assert.deepEqual(progress, ['读取文件'])
   assert.equal(audioStarted, 2)
   assert.deepEqual(scheduled, [0, 1], 'Audio chunks should be scheduled without decode gaps')
   const old = turnRequests.at(-1)

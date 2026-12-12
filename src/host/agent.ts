@@ -57,6 +57,11 @@ const clockTool: ToolSchema = {
   description: '读取运行桌宠的电脑当前日期、星期和时间。用户询问现在几点、今天日期或星期时调用。',
   parameters: { type: 'object', properties: {}, additionalProperties: false },
 }
+const projectTool: ToolSchema = {
+  name: 'ask_project_agent',
+  description: '委托 DSH 原生助手处理当前绑定项目。需要读文件、查看源码、搜索、核实项目事实或继续之前的项目任务时调用一次。自动传入用户原话和近期对话。仅支持只读，不可执行命令或修改文件。',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+}
 const maxReplyChars = 6000
 
 export function createAgent(llm: LlmService, workspace = new AgentWorkspace()) {
@@ -78,12 +83,16 @@ export function createAgent(llm: LlmService, workspace = new AgentWorkspace()) {
     },
     remember(turn: AgentTurn, id = '') { return workspace.remember(turn, id) },
     interrupt(id: string) { return workspace.interrupt(id) },
-    async reply(provider: string, model: string, transcript: string, signal: AbortSignal, reasoningEffort?: string, onText?: (delta: string) => Promise<void>) {
+    async reply(provider: string, model: string, transcript: string, signal: AbortSignal, reasoningEffort?: string, onText?: (delta: string) => Promise<void>,
+      project?: { cwd: string; delegate(): Promise<string> }) {
       await workspace.ready
       signal.throwIfAborted()
       const active = workspace.active
       const prompt = active.persona
       const systemBase = [prompt || defaultInstruction, voiceInstruction,
+        project
+          ? '当前只读项目为 ' + JSON.stringify(project.cwd) + '。需要项目资料时直接调用 ask_project_agent，无须用户切换模式。闲聊、一般知识和仅需已有答案的追问直接回答。不要虚构文件内容或执行结果。'
+          : '目前未绑定项目。需要查看电脑文件时请用户点击「绑定项目」选择目录。普通聊天和一般问题直接回答。',
         '当前本机日期：' + new Intl.DateTimeFormat('zh-CN', { dateStyle: 'full' }).format(new Date()),
         ...(active.turns.some((turn) => turn.interrupted) ? [interruptionInstruction] : [])].join('\n\n')
       const context = workspace.context(transcript, estimateTokens(systemBase))
@@ -106,12 +115,20 @@ export function createAgent(llm: LlmService, workspace = new AgentWorkspace()) {
         active.usage.output += estimateTokens(delta)
         await onText?.(delta)
       }
-      const first = await readReply(llm.stream({ ...options, tools: [clockTool] }), signal, emit)
+      const first = await readReply(llm.stream({ ...options, tools: project ? [clockTool, projectTool] : [clockTool] }), signal, emit)
       if (first.reason !== 'tool-calls') {
         return { reply: requireText(first.text), usedClock: false }
       }
 
       const calls = first.blocks.filter((block) => block.type === 'tool-call')
+      if (project && calls.length && calls.every(call => call.name === projectTool.name && emptyArguments(call.arguments))) {
+        signal.throwIfAborted()
+        const result = await project.delegate()
+        signal.throwIfAborted()
+        const delta = (first.text ? '\n' : '') + result
+        if (result) await emit(delta)
+        return { reply: result ? first.text + delta : '', usedClock: false }
+      }
       if (calls.length !== 1 || calls[0].name !== clockTool.name || !emptyArguments(calls[0].arguments)) {
         throw new Error('Invalid Agent tool request')
       }

@@ -31,7 +31,7 @@ function turnParams(options: VoiceTurnOptions, id: string, draft: boolean): URLS
     asr: options.speech.asr, tts: options.speech.tts, localVoice: String(options.speech.localVoice),
     cloudVoice: options.speech.cloudVoice,
   })
-  if (options.workId) params.set('workId', options.workId)
+  if (options.projectId) params.set('projectId', options.projectId)
   if (options.agentId) params.set('agentId', options.agentId)
   if (options.reasoningEffort) params.set('reasoningEffort', options.reasoningEffort)
   return params
@@ -41,12 +41,12 @@ async function streamTurn(
   params: URLSearchParams, init: { body: BodyInit; headers: Record<string, string> }, signal: AbortSignal,
   onEvent: (event: TurnEvent) => Promise<void>,
 ): Promise<VoiceReply> {
-  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(params.has('workId') ? 190_000 : 95_000)])
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(params.has('projectId') ? 190_000 : 95_000)])
   let response: Response
   for (let attempt = 0; ; attempt++) {
     requestSignal.throwIfAborted()
     response = await fetch(TURN_PATH + '?' + params, { method: 'POST', signal: requestSignal, ...init })
-    if (params.has('workId') || response.status !== 409 || attempt >= 20) break
+    if (response.status !== 409 || attempt >= 20) break
     await response.body?.cancel()
     await new Promise((resolve) => setTimeout(resolve, 100))
   }

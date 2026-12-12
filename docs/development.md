@@ -1,6 +1,13 @@
 # 开发手册
 
-## 0.10.0 原生 Agent 工作模式
+## 0.11.0 聊天中调用项目工具
+
+- 绑定保存在 `work-sessions.json` 每条记录的 `linked` 字段中。一个人格最多绑定一个项目。旧版记录需要用户选择一次才可在聊天中访问。工具权限仍是只读。解除绑定不删除已保存内容。
+- `VoiceConversation.tsx` 与 `continuous-voice.ts` 通过普通 turn 接口携带 projectId。服务端复核当前人格、目录绑定与请求标识。模型根据对话决定是否调用 `ask_project_agent`。没有额外的意图分类请求。项目请求需要一次聊天模型判断，再执行 DSH 的原生工具循环。
+- `native-work.ts` 将最近四轮聊天的截取内容作为指代参考。原生会话保留项目取证过程，日常聊天保存本轮问答，参与后续记忆沉淀。模型发出的语音草稿工具请求不会执行，也不会缓存成普通答案。仅最终输入可触发项目工具。
+- 运行 `npm run check` 检查工具分流、草稿、重复提交、跨人格隔离、解绑和重启。真实测试时先闲聊，再要求查阅测试目录，接着追问答案，最后解除绑定并确认不再出现新文件访问。
+
+## 0.10.0 原生 Agent 工作模式（历史版本）
 
 - `src/host/native-work.ts` 通过宿主 agents 服务创建和恢复会话。会话索引在桌宠数据锚点下的 `work-sessions.json`，按人格隔离。DSH 持久化完整事件。工作模式恢复最近 40 轮文字，工具进度显示当前轮。关闭面板会中止当前请求，切换会话或卸载时释放持有的 Agent。清空聊天不会移除工作会话。
 - 原生会话不装载通用工具预设。通过 Agent 作用域内的 tools.restrict 和 guard 限制工具，只注册 pet_project。当前用户选择的目录为边界。拒绝相对路径越界、链接、隐藏项和部分敏感文件名。只读普通文本，每个文件最大 1 MiB，单次读取最多 8000 字符。搜索最多扫描 600 项，返回最多 80 项。文件名过滤无法识别正文里的秘密，测试时请使用可信且无敏感资料的目录。
@@ -189,7 +196,7 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.10.0.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.11.0.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 

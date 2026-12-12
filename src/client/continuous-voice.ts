@@ -16,6 +16,7 @@ interface Settings extends VoiceTurnOptions {
   getReasoningEffort(): string | undefined
   phase(value: ContinuousPhase): void
   level?(value: number): void
+  progress?(detail: string): void
   result(answer: VoiceReply): void
   error(error: unknown): void
   disconnected(error: unknown): void
@@ -231,8 +232,9 @@ export async function startContinuousVoice(settings: Settings, signal: AbortSign
       } else if (!current.pcm.length) {
         throw new Error('这次没有听到声音，请再说一次。')
       }
-      const onEvent = async (event: { type: string; delta?: string; audio?: string; text?: string; result?: VoiceReply }) => {
+      const onEvent = async (event: { type: string; detail?: string; delta?: string; audio?: string; text?: string; result?: VoiceReply }) => {
         if (round !== current) return
+        if (event.type === 'work' && event.detail) settings.progress?.(event.detail)
         if (event.type === 'transcript' && event.text) {
           // 云端识别没有增量字幕，服务端在整句识别完成后单独回传一次。
           current.transcript = current.carry + event.text

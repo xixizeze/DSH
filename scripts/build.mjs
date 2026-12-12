@@ -30,6 +30,7 @@ await Promise.all([
     format: 'cjs',
     platform: 'browser',
     target: 'chrome130',
+    minify: true,
     external: ['react'],
     // DSH 将宿主的 require 注入 factory，客户端由它获得 React。
     banner: {

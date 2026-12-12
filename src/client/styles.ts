@@ -145,8 +145,25 @@ export const styles = `
 .dvp-md blockquote { margin: .5em 0; padding: .1em 0 .1em .8em; border-left: 3px solid var(--line); color: var(--muted); }
 .dvp-md code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .9em;
   background: color-mix(in srgb, var(--muted) 15%, transparent); border-radius: 5px; padding: .1em .35em; }
-.dvp-md pre { margin: .5em 0; padding: 10px 12px; background: color-mix(in srgb, var(--muted) 16%, transparent); border-radius: 10px; overflow-x: auto; }
+.dvp-md pre { margin: .5em 0; padding: 10px 12px; background: color-mix(in srgb, var(--muted) 16%, transparent);
+  border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
 .dvp-md pre code { background: transparent; padding: 0; font-size: .88em; }
+.dvp-md .tok-comment { color: var(--muted); font-style: italic; }
+.dvp-md .tok-keyword { color: var(--teal); font-weight: 650; }
+.dvp-md .tok-string { color: color-mix(in srgb, var(--teal) 62%, var(--muted)); }
+.dvp-md .tok-number { color: var(--focus); }
+.dvp-md .tok-function, .dvp-md .tok-class, .dvp-md .tok-tag { color: var(--focus); }
+.dvp-md .tok-operator { color: var(--muted); }
+.dvp-md .tok-add { color: var(--teal); }
+.dvp-md .tok-del { color: var(--alert); }
+.dvp-md .tok-hunk { color: var(--focus); }
+.dvp-md-path { color: var(--teal); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.dvp-md-path:hover { opacity: .8; }
+.dvp-md-math { display: inline-block; vertical-align: middle; }
+.dvp-md-math-block { display: block; margin: .6em 0; text-align: center; overflow-x: auto; }
+.dvp-md-math math { font-size: 1.02em; }
+.dvp-md-note { margin-top: 4px; font-size: 11px; color: var(--alert); }
+.dvp-turn-divider { align-self: stretch; height: 1px; background: var(--line); margin: 7px 0; opacity: .85; }
 .dvp-md a { color: var(--teal); text-decoration: underline; text-underline-offset: 2px; }
 .dvp-md a:hover { opacity: .82; }
 .dvp-md table { border-collapse: collapse; margin: .5em 0; font-size: .95em; }
@@ -155,9 +172,12 @@ export const styles = `
 .dvp-md hr { border: 0; border-top: 1px solid var(--line); margin: .8em 0; }
 .dvp-md del { opacity: .7; }
 .dvp-bubble[data-side="me"] .dvp-md code { background: rgba(255, 255, 255, .16); }
-.dvp-bubble[data-side="me"] .dvp-md pre { background: rgba(255, 255, 255, .14); }
+.dvp-bubble[data-side="me"] .dvp-md pre { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .26); }
 .dvp-bubble[data-side="me"] .dvp-md th { background: rgba(255, 255, 255, .12); }
-.dvp-bubble[data-side="me"] .dvp-md a { color: inherit; }
+.dvp-bubble[data-side="me"] .dvp-md a, .dvp-bubble[data-side="me"] .dvp-md-path { color: inherit; }
+.dvp-bubble[data-side="me"] .dvp-md .tok-comment { color: rgba(255, 255, 255, .78); }
+.dvp-bubble[data-side="me"] .dvp-md .tok-keyword { color: inherit; font-weight: 700; }
+.dvp-bubble[data-side="me"] .dvp-md [class^="tok-"] { color: inherit; }
 .dvp-sources { align-self: stretch; font-size: 12px; color: var(--muted); }
 .dvp-composer-area { border-top: 1px solid var(--line); padding: 10px 12px; background: var(--card); }
 .dvp-composer { display: grid; gap: 8px; }

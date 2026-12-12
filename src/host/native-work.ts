@@ -133,6 +133,12 @@ export class NativeWork {
     return row && { id: row.id, cwd: row.cwd, title: row.title }
   }
 
+  /** 当前人格的工作目录，用于「在资源管理器中显示」的允许范围。 */
+  async revealRoots(): Promise<string[]> {
+    const rows = await this.rows()
+    return rows.filter((row) => row.owner === this.workspace.activeId).map((row) => row.cwd)
+  }
+
   busy() { return this.opening || !!this.run }
 
   route(isBusy: () => boolean): RouteHandler {

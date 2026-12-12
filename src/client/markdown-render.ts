@@ -8,12 +8,58 @@
  * - 流式输出时可以渲染半截文本：未闭合的代码围栏按代码块处理，未闭合的强调保持原样。
  */
 
+import temml from 'temml'
+import { highlight } from './syntax'
+
 const HTML_ESCAPES: Record<string, string> = {
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char)
+}
+
+function mathHtml(tex: string, display: boolean): string {
+  const source = tex.trim()
+  if (!source) return ''
+  try {
+    const mathml = temml.renderToString(source, { displayMode: display, throwOnError: false })
+      .replace(/<script/gi, '&lt;script')
+    return display
+      ? '<div class="dvp-md-math dvp-md-math-block">' + mathml + '</div>'
+      : '<span class="dvp-md-math">' + mathml + '</span>'
+  } catch {
+    return '<code>' + escapeHtml(source) + '</code>'
+  }
+}
+
+const inlineMath = /^\$(?!\s)([^$\n]*?)(?<!\s)\$/
+
+/** 判断一段文字是否像一个本地绝对路径。 */
+const pathPatterns = [
+  /^(?:[A-Za-z]:[\\/][^\s<>"'`|]+)/,
+  /^(?:\\\\[^\s<>"'`|]+)/,
+  /^(?:~[\\/][^\s<>"'`|]+)/,
+  /^(?:%[A-Za-z_][A-Za-z0-9_]*%[\\/][^\s<>"'`|]+)/,
+]
+
+function trimPath(path: string): string {
+  return path.replace(/[.,;:!?，。；：！？）】]+$/, '')
+}
+
+function matchPath(text: string): string | undefined {
+  for (const pattern of pathPatterns) {
+    const found = pattern.exec(text)
+    if (!found) continue
+    const path = trimPath(found[0])
+    if (path.length >= 4 && /[\\/]/.test(path)) return path
+  }
+  return undefined
+}
+
+function pathChip(path: string, label = path): string {
+  return '<a href="#" class="dvp-md-path" data-path="' + escapeAttr(path) + '" title="在资源管理器中显示">'
+    + escapeHtml(label) + '</a>'
 }
 
 function escapeAttr(text: string): string {
@@ -49,9 +95,12 @@ export function renderInline(text: string): string {
     const link = linkSpan.exec(rest)
     if (link) {
       const href = safeUrl(link[2])
-      out += href
-        ? '<a href="' + escapeAttr(href) + '" target="_blank" rel="noopener noreferrer">' + renderInline(link[1]) + '</a>'
-        : escapeHtml(link[0])
+      if (href) {
+        out += '<a href="' + escapeAttr(href) + '" target="_blank" rel="noopener noreferrer">' + renderInline(link[1]) + '</a>'
+      } else {
+        const local = matchPath(link[2])
+        out += local ? pathChip(local, link[1] || local) : escapeHtml(link[0])
+      }
       index += link[0].length
       continue
     }
@@ -69,6 +118,18 @@ export function renderInline(text: string): string {
       const url = bare[0].replace(/[.,;:!?，。；：！？）】]+$/, '')
       out += '<a href="' + escapeAttr(url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(url) + '</a>'
       index += url.length
+      continue
+    }
+    const math = inlineMath.exec(rest)
+    if (math && /[\\^_=+\-*/]|[A-Za-z\u4e00-\u9fa5]/.test(math[1])) {
+      out += mathHtml(math[1], false)
+      index += math[0].length
+      continue
+    }
+    const local = matchPath(rest)
+    if (local) {
+      out += pathChip(local)
+      index += local.length
       continue
     }
     const strong = strongSpan.exec(rest)
@@ -201,13 +262,42 @@ function renderBlocks(lines: string[]): string {
       const marker = fence[1][0]
       const body: string[] = []
       index++
+      let closed = false
       while (index < lines.length && !new RegExp('^ {0,3}' + marker + '{3,}\\s*$').test(lines[index])) {
         body.push(lines[index])
         index++
       }
-      if (index < lines.length) index++
+      if (index < lines.length) {
+        closed = true
+        index++
+      }
       const lang = (fence[2] || '').toLowerCase().replace(/[^\w+#.-]/g, '')
-      out.push('<pre><code' + (lang ? ' class="language-' + lang + '"' : '') + '>' + escapeHtml(body.join('\n')) + '</code></pre>')
+      const code = body.join('\n')
+      // 流式过程中代码可能还没闭合，先不高亮，避免半截字符串闪烁。
+      const html = closed && lang ? highlight(code, lang) : escapeHtml(code)
+      out.push('<pre class="dvp-md-pre"><code' + (lang ? ' class="language-' + lang + '"' : '') + '>' + html + '</code></pre>')
+      continue
+    }
+
+    if (line.trim().startsWith('$$')) {
+      const first = line.trim().slice(2)
+      let tex = first
+      index++
+      if (!first.endsWith('$$')) {
+        const body: string[] = []
+        while (index < lines.length && !lines[index].trim().endsWith('$$')) {
+          body.push(lines[index])
+          index++
+        }
+        if (index < lines.length) {
+          body.push(lines[index].trim().slice(0, -2))
+          index++
+        }
+        tex = [first, ...body].join('\n')
+      } else {
+        tex = first.slice(0, -2)
+      }
+      out.push(mathHtml(tex, true))
       continue
     }
 

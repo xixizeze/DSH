@@ -6,17 +6,27 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const dir = await mkdtemp(join(tmpdir(), 'dvp-md-'))
-const outfile = join(dir, 'markdown.mjs')
-await build({ entryPoints: ['src/client/markdown-render.ts'], bundle: true, format: 'esm', platform: 'node', outfile })
-const { renderMarkdown } = await import(pathToFileURL(outfile).href)
+
+async function bundle(entry, name) {
+  const outfile = join(dir, name)
+  await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', outfile })
+  return import(pathToFileURL(outfile).href)
+}
+
+const { renderMarkdown } = await bundle('src/client/markdown-render.ts', 'markdown.mjs')
+const { expandLocalPath, isInsideRoot } = await bundle('src/shared/local-path.ts', 'local-path.mjs')
 
 const cases = [
   ['heading', '# 标题', '<h1>标题</h1>'],
   ['bold', '这是**粗体**文字', '<strong>粗体</strong>'],
   ['italic', '这是*斜体*文字', '<em>斜体</em>'],
   ['inline code', '运行 `npm test` 即可', '<code>npm test</code>'],
-  ['fenced code', '```js\nconst a = 1\n```', '<pre><code class="language-js">const a = 1</code></pre>'],
-  ['unclosed fence', '```\n还在流式输出', '<pre><code>还在流式输出</code></pre>'],
+  ['code fence wrapper', '```js\nconst a = 1\n```', '<pre class="dvp-md-pre">'],
+  ['code language class', '```js\nconst a = 1\n```', 'class="language-js"'],
+  ['code keyword', '```js\nconst a = 1\n```', '<span class="tok-keyword">const</span>'],
+  ['code string', '```js\nconst a = "hi"\n```', '<span class="tok-string">&quot;hi&quot;</span>'],
+  ['code comment', '```js\n// note\nconst a = 1\n```', '<span class="tok-comment">// note</span>'],
+  ['unclosed fence', '```\n还在流式输出', '<pre class="dvp-md-pre"><code>还在流式输出</code></pre>'],
   ['link', '[DeepSeek](https://www.deepseek.com)', '<a href="https://www.deepseek.com" target="_blank" rel="noopener noreferrer">DeepSeek</a>'],
   ['unsafe link', '[x](javascript:alert(1))', 'javascript:alert(1)'],
   ['raw html', '<script>alert(1)</script>', '&lt;script&gt;alert(1)&lt;/script&gt;'],
@@ -28,6 +38,11 @@ const cases = [
   ['quote', '> 引用', '<blockquote><p>引用</p></blockquote>'],
   ['strike', '~~删除~~', '<del>删除</del>'],
   ['line break', '第一行\n第二行', '第一行<br />第二行'],
+  ['inline math', '公式 $x^2$ 结尾', '<math'],
+  ['display math', '$$\n\\frac{1}{2}\n$$', '<math'],
+  ['path chip', '文件在 E:\\MyDIY\\dsh_plg\\README.md 里', 'data-path="E:\\MyDIY\\dsh_plg\\README.md"'],
+  ['path link', '[README](E:\\a\\b.md)', 'data-path="E:\\a\\b.md"'],
+  ['home path', '在 ~/notes/today.md 里', 'data-path="~/notes/today.md"'],
 ]
 
 for (const [name, input, expected] of cases) {
@@ -42,8 +57,15 @@ const quoted = renderMarkdown('[x](https://a.example/"onmouseover="alert(1))')
 assert.ok(!quoted.includes('onmouseover="alert(1)"'), 'href must be attribute-escaped')
 
 // 流式半截文本不应抛错。
-for (const partial of ['**未闭合', '[link](https://a.', '```py\nprint(', '| a |', '- ']) {
+for (const partial of ['**未闭合', '[link](https://a.', '```py\nprint(', '| a |', '- ', '$$\n\\frac{1', '$x^']) {
   assert.equal(typeof renderMarkdown(partial), 'string')
 }
 
-console.log('Markdown renderer passed:', cases.length + ' cases, unsafe links blocked, partial input tolerated.')
+// 本地路径工具：展开与越界判断。
+assert.equal(expandLocalPath('%USERPROFILE%\\x', { USERPROFILE: 'C:\\Users\\u' }, 'C:\\Users\\u'), 'C:\\Users\\u\\x')
+assert.equal(expandLocalPath('~/notes/a.md', {}, 'C:\\Users\\u'), 'C:\\Users\\u/notes/a.md')
+assert.equal(isInsideRoot('C:\\a', 'C:\\a\\b'), true)
+assert.equal(isInsideRoot('C:\\a', 'C:\\ab'), false)
+assert.equal(isInsideRoot('C:\\a', 'C:\\A\\B'), true)
+
+console.log('Markdown renderer passed:', cases.length + ' cases, links/paths/math/highlight, unsafe links blocked, partial input tolerated.')

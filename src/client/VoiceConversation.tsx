@@ -415,6 +415,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
         <div className="dvp-transcript" ref={transcriptPane} aria-live="polite">
           {(turns ?? []).map((turn, index) => <React.Fragment key={index}>
             <div className="dvp-bubble" data-side="me"><Markdown text={turn.transcript} /></div>
+            <div className="dvp-turn-divider" role="presentation" />
             <div className="dvp-bubble" data-side="pet"><Markdown text={turn.reply} />
               {turn.interrupted && <small className="dvp-muted">回答已打断，问题已保留</small>}
               {turn.usedClock && <small className="dvp-muted">已查询本机时间</small>}
@@ -422,6 +423,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           </React.Fragment>)}
           {(error || result?.error) && <p role="alert" className="dvp-error">{error || result?.error}</p>}
           {result?.transcript && !result.turns && <div className="dvp-bubble" data-side="me"><Markdown text={result.transcript} /></div>}
+          {result?.transcript && !result.turns && <div className="dvp-turn-divider" role="presentation" />}
           {progress.length > 0 && <details open className="dvp-sources">
             <summary>本轮工具记录</summary>
             {progress.map((line, i) => <div key={i}>{line}</div>)}

@@ -1,5 +1,14 @@
 # 开发手册
 
+## 0.13.0 路径定位、语法高亮与公式
+
+- **本地路径定位**：聊天中识别 `E:\...`、UNC、`~/...`、`%USERPROFILE%\...` 与本地文件链接，渲染成可点的路径标签；点击由 Host 的 `POST /voice-pet/v1/reveal` 校验后调用 `explorer.exe /select` 在资源管理器定位。允许范围限定为用户主目录、桌宠数据目录、知识库目录和当前人格的工作目录，越界返回 403。
+- **语法高亮**：自带 tokenizer（`src/client/syntax.ts`），为 js/ts、py、sh、json、sql、css、html、yaml、diff 着色；流式未闭合的代码块先不高亮，避免闪烁。
+- **LaTeX**：引入 Temml，支持行内 `$...# 开发手册
+
+ 与块级 `$...$`，输出 MathML；仅在出现公式时解析。
+- **视觉**：用户消息与桌宠回复之间增加分隔线；代码块加边框，形成独立代码框。
+
 ## 0.12.1 Markdown 渲染
 
 - 聊天气泡新增自带 Markdown 渲染器（`src/client/markdown-render.ts` + `Markdown.tsx`）：标题、列表、代码块、表格、引用、粗体/斜体/删除线、行内代码、行内换行，用户输入和模型回复共用。

@@ -174,8 +174,9 @@ async function checkHost() {
     },
   }
   host.apply(ctx)
-  assert.equal(routes.size, 15)
+  assert.equal(routes.size, 16)
   assert.ok(routes.has('/voice-pet/v1/work'))
+  assert.ok(routes.has('/voice-pet/v1/reveal'))
   globalThis.fetch = async (input, options) => {
     const url = new URL(input)
     if (url.origin !== 'https://api.deepseek.com') return await nativeFetch(input, options)

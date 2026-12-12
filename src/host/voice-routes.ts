@@ -1,10 +1,11 @@
 import { NativeWork, workError, type Agents, type Runtime } from './native-work'
+import { createRevealRoute } from './reveal-route'
 import { AgentWorkspace, ContextBudgetError } from './agent-workspace'
 import { createWorkspaceRoutes } from './workspace-routes'
 import { StreamingSpeech, writeEvent } from './streaming-output'
 import { createStreamingAsrRoutes } from './streaming-asr-routes'
 import {
-  WORK_PATH, ACCELERATION_PATH, AGENT_PATH, CANCEL_TURN_PATH, CREDENTIAL_PATH, MAX_PCM_BYTES, MAX_PERSONA_CHARS, MAX_TRANSCRIPT_CHARS,
+  WORK_PATH, REVEAL_PATH, ACCELERATION_PATH, AGENT_PATH, CANCEL_TURN_PATH, CREDENTIAL_PATH, MAX_PCM_BYTES, MAX_PERSONA_CHARS, MAX_TRANSCRIPT_CHARS,
   MODELS_PATH, REASONING_PATH, SAMPLE_RATE, TRANSCRIBE_PATH, TURN_PATH,
   defaultSpeech, isCloudVoice, isEndpointMode, isLocalVoice, isSpeechEngine,
   type ModelCatalog, type ModelOption, type ReasoningOptions, type SpeechPreferences, type VoiceReply,
@@ -583,6 +584,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   return {
     routes: [
       { path: WORK_PATH, handler: work.route(() => busy || settingAgent) },
+      { path: REVEAL_PATH, handler: createRevealRoute(workspace, work) },
       { path: ACCELERATION_PATH, handler: accelerationStatus },
       { path: MODELS_PATH, handler: catalog },
       { path: REASONING_PATH, handler: reasoning },

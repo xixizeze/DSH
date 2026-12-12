@@ -128,6 +128,7 @@ export interface VoiceReply extends AgentTurn {
 
 export const STREAM_ASR_PATH = '/voice-pet/v1/stream-asr'
 export const WORK_PATH = '/voice-pet/v1/work'
+export const REVEAL_PATH = '/voice-pet/v1/reveal'
 export interface WorkItem { id: string; cwd: string; title: string }
 export interface WorkState { linked?: string; error?: string; items: WorkItem[]; selected?: string; history: AgentTurn[] }
 export interface WorkQuestion {

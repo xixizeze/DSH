@@ -55,6 +55,8 @@ dsh_plg/
     │   ├── SettingsDrawer.tsx
     │   ├── Markdown.tsx
     │   ├── markdown-render.ts
+    │   ├── syntax.ts
+    │   ├── Markdown.tsx
     │   ├── audio-check.ts
     │   ├── continuous-voice.ts
     │   ├── microphone-worklet.js
@@ -113,6 +115,9 @@ dsh_plg/
 | [src/client/AccelerationSettings.tsx](src/client/AccelerationSettings.tsx) | 显示设备、安装状态和上次 ASR/TTS 使用的后端 | 修改本机加速设置时 |
 | [src/client/AgentSettings.tsx](src/client/AgentSettings.tsx) | 编辑、保存或恢复人格提示词 | 改人格设置表单时 |
 | [src/client/Markdown.tsx](src/client/Markdown.tsx) | 聊天气泡的 Markdown 渲染组件，外链新标签页打开 | 修改消息渲染时 |
+| [src/client/syntax.ts](src/client/syntax.ts) | 轻量语法高亮 tokenizer（js/py/sh/json/sql/css/html/yaml/diff） | 增加语言支持时 |
+| [src/shared/local-path.ts](src/shared/local-path.ts) | 本地路径展开与允许根目录判断 | 调整路径识别/权限时 |
+| [src/host/reveal-route.ts](src/host/reveal-route.ts) | 资源管理器定位路由（校验根目录后 explorer /select） | 修改路径权限时 |
 | [src/client/markdown-render.ts](src/client/markdown-render.ts) | 自带 Markdown 解析器：白名单标签、链接放行、流式容错 | 调整 Markdown 语法支持时 |
 | [src/client/SettingsDrawer.tsx](src/client/SettingsDrawer.tsx) | 设置抽屉：纵向分类放置语音、模型、智能体、记忆、知识库、上下文、存储和设备检查 | 调整设置分类或布局时 |
 | [src/client/DshPrompt.tsx](src/client/DshPrompt.tsx) | 展示 DSH 审批和提问卡片，提交一次性答案 | 改授权界面时 |

@@ -1,6 +1,12 @@
 # 开发手册
 
-## 0.11.0 聊天中调用项目工具
+## 0.12.0 原生会话与工具
+
+- 从 voice-routes.ts 的 nativeReply 进入 native-work.ts。最终文字和确认断句的语音直接提交到同一个 DSH Agent。原生路径关闭推测请求，preview 只做文字预览，最终结果才进入语音合成。没有 agents 和 sessionPersistence 时保留简易聊天。
+- 运行 npm run check 与 npm run smoke:ui。真机测试在独立 DSH 配置里进行。读一个工作区外的测试文件，再让模型读取文字 PDF 并将代号写入工作区。核对文件，重启后追问。给同一运行实例注册新测试工具，检查下一轮的调用记录与返回值。请勿在真实项目里做写入测试。
+- 会话索引、记忆和工具权限见 [原生接入说明](dsh-agent-integration.md)。下文为各版记录，旧版只读限制已移除。
+
+## 0.11.0 聊天中调用项目工具（历史版本）
 
 - 绑定保存在 `work-sessions.json` 每条记录的 `linked` 字段中。一个人格最多绑定一个项目。旧版记录需要用户选择一次才可在聊天中访问。工具权限仍是只读。解除绑定不删除已保存内容。
 - `VoiceConversation.tsx` 与 `continuous-voice.ts` 通过普通 turn 接口携带 projectId。服务端复核当前人格、目录绑定与请求标识。模型根据对话决定是否调用 `ask_project_agent`。没有额外的意图分类请求。项目请求需要一次聊天模型判断，再执行 DSH 的原生工具循环。
@@ -196,7 +202,7 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.11.0.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.12.0.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 

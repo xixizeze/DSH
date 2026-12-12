@@ -4,9 +4,9 @@ import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 const require = createRequire(import.meta.url)
 process.on('disconnect', () => process.exit())
-process.once('message', async ({ path }: { path: string }) => {
+process.once('message', async ({ path, bytes }: { path: string; bytes?: string }) => {
   try {
-    const buffer = await readFile(path)
+    const buffer = bytes !== undefined ? Buffer.from(bytes, 'base64') : await readFile(path)
     if (buffer.length > 20 * 1024 * 1024) throw new Error('文件超过 20 MB 上限。')
     let text: string
     switch (extname(path).toLowerCase()) {

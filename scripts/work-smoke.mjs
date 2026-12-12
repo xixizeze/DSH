@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../dist/host.js'
@@ -12,30 +12,28 @@ process.env.DSH_VOICE_PET_AGENT_PATH = join(root, 'agent.json')
 const cwd = join(root, 'project')
 const logs = new Map(), live = new Map(), routes = new Map()
 let dispose, resumed = 0, calls = 0
-function attach(id, setup) {
+async function attach(id, setup) {
   const { cwd, events } = logs.get(id)
   let tool, prompt, task
-  setup({
-    tools: {
-      restrict: filter => assert.deepEqual(filter, { allow: [] }),
-      guard: check => assert.ok(check({ name: 'pwsh' })),
-      register: value => { tool = value },
-    },
+  await setup({
+    tools: { register: value => { tool = value } },
     systemPrompt: { section: value => { prompt = value } },
   })
   const agent = {
-    status: 'idle', session: { header: { cwd }, snapshotEvents: () => [...events] },
+    status: 'idle', session: { header: { cwd, id }, snapshotEvents: () => [...events] },
     model: { select: selection => assert.equal(selection.model, 'flash') },
     followup(message) {
       calls++
       task = (async () => {
-        assert.match(prompt.text(), /只读/)
+        assert.match(prompt.text(), /DSH/)
+        assert.equal(tool.name, 'pet_read_document')
+        assert.equal(message.role, 'user')
         events.push({ type: 'user/message', data: message })
-        const read = path => tool.execute({ action: 'read', path })
-        assert.equal(await read('README.md'), 'quartz')
-        for (const forbidden of ['../outside.txt', 'junction/outside.txt', '.env', 'secrets.txt', 'README.md:stream'])
-          assert.match(await read(forbidden), /读取失败/)
-        assert.match(await tool.execute({ action: 'search', query: 'quartz', path: '.' }), /README.md/)
+        listeners.get('session/event')(agent.session, { type: 'tool/call', data: { name: 'read' } })
+        if (message.content[0].text === 'approve') {
+          const decision = await listeners.get('approval/request')({ agent: { id }, toolName: 'write' })
+          assert.equal(decision, 'allowed-once')
+        }
         events.push({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'quartz' }] } } })
         events.push({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
       })()
@@ -56,31 +54,20 @@ const agents = {
     return attach(resumeSessionId, setup)
   },
 }
+const listeners = new Map()
+const agentPresets = { resolve: async () => ({ id: 'default' }), mount: async (_, id) => assert.equal(id, 'default') }
 const ctx = {
+  on(name, listener) { listeners.set(name, listener) },
   effect(fn) { dispose = fn() },
   webServer: { register({ path, handler }) { routes.set(path, handler); return () => routes.delete(path) } },
-  get: name => ({ agents, sessionPersistence: {} })[name],
+  get: name => ({ agents, agentPresets, sessionPersistence: {} })[name],
   llm: { listProviders: () => [{ id: 'test' }], listModels: async () => [{ id: 'flash' }],
-    async *stream({ messages, tools }) {
-      const question = messages.at(-1).content[0].text
-      if (question === 'Read README.md') {
-        assert.ok(tools.some(t => t.name === 'ask_project_agent'))
-        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'project-1', name: 'ask_project_agent', arguments: '{}' } }
-        yield { type: 'finish', reason: { kind: 'tool-calls' } }
-      } else {
-        if (question === 'follow-up') assert.ok(messages.some(m => m.role === 'assistant' && m.content[0].text === 'quartz'))
-        yield { type: 'text-delta', text: 'hello' }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      }
-    },
+    async *stream() { throw Error('native should not delegate to chat') },
   },
 }
 const server = createServer((req, res) => routes.get(req.url.split('?')[0])(req, res))
 try {
   await mkdir(cwd)
-  await symlink(root, join(cwd, 'junction'), 'junction')
-  for (const file of ['outside.txt', 'project/secrets.txt', 'project/.env', 'project/README.md'])
-    await writeFile(join(root, file), file.endsWith('.md') ? 'quartz' : 'excluded')
   apply(ctx)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -91,6 +78,28 @@ try {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Pet-Request': path.split('?')[0] },
     body: JSON.stringify(body),
   })
+  assert.equal((await catalog()).native, true)
+  const defaultTurn = () => 'turn?' + new URLSearchParams({ stream: 1, provider: 'test', model: 'flash', agentId,
+    turnId: randomUUID(), tts: 'off', asr: 'off' })
+  const approval = await post(defaultTurn(), { transcript: 'approve' })
+  const reader = approval.body.getReader()
+  let buffer = ''
+  while (!buffer.includes('"nonce"')) {
+    const { value, done } = await reader.read()
+    assert.ok(!done, buffer)
+    buffer += new TextDecoder().decode(value)
+  }
+  const { nonce } = JSON.parse(buffer.split('\n').find(line => line.includes('"nonce"'))).request
+  const answer = { action: 'answer', agentId, nonce, decision: 'once' }
+  assert.equal((await post('work', answer)).status, 200)
+  assert.equal((await post('work', answer)).status, 409)
+  while (!(await reader.read()).done) {}
+  assert.equal(logs.size, 1)
+  assert.equal((await post('agent', { action: 'reset' })).status, 200)
+  assert.match(await (await post(defaultTurn(), { transcript: 'new' })).text(), /quartz/)
+  assert.equal(logs.size, 2)
+  await post('agent', { action: 'reset' })
+  calls = 0
   const item = await (await post('work', { agentId, action: 'create', cwd })).json()
   assert.ok(item.selected, JSON.stringify(item))
   const path = 'turn?' + new URLSearchParams({ stream: 1, provider: 'test', model: 'flash', agentId,
@@ -110,14 +119,14 @@ try {
   assert.equal((await catalog()).project.id, item.selected)
   await (await post(normal(), { transcript: 'hi' })).text()
   await (await post(normal() + '&draft=1', body)).text()
-  assert.equal(calls, 1, 'Neither casual chat nor speculative transcription may open a task')
+  assert.equal(calls, 2, 'Only confirmed speech can start a native task')
   const applied = await (await post(normal(), body)).text()
   assert.match(applied, /"type":"work"/)
-  assert.equal(calls, 2)
+  assert.equal(calls, 3)
   const followup = await (await post(normal(), { transcript: 'follow-up' })).text()
-  assert.match(followup, /"reply":"hello"/)
-  assert.equal(calls, 2)
-  assert.deepEqual((await catalog()).agent.turns.map(x => x.reply), ['hello', 'quartz', 'hello'])
+  assert.match(followup, /"reply":"quartz"/)
+  assert.equal(calls, 4)
+  assert.deepEqual((await catalog()).agent.turns.map(x => x.reply), ['quartz', 'quartz', 'quartz'])
   const workspace = async data => {
     for (let attempt = 0; attempt < 20; attempt++) {
       const res = await post('workspace', data)
@@ -148,11 +157,11 @@ try {
   assert.equal((await catalog()).project, undefined)
   assert.equal((await post(normal(), body)).status, 412)
   assert.equal((await post(path, body)).status, 412)
-  assert.equal(calls, 2)
+  assert.equal(calls, 4)
   await post('work', { action: 'bind', agentId, id: item.selected })
   assert.equal((await catalog()).project.id, item.selected)
   assert.equal((await post('work', { action: 'list', agentId: randomUUID() })).status, 400)
-  console.log('Native work contract passed: scoped tools, file boundaries, drafts, duplicate requests, chat isolation and resume.')
+  console.log('Native work contract passed: default workspace, approval, reset, preset, drafts, duplicate requests, chat isolation and resume.')
 } finally {
   dispose?.()
   server.close()

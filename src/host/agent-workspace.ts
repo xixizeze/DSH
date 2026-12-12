@@ -214,6 +214,7 @@ export class AgentWorkspace {
       const file = join(this.dataRoot, 'archives', p.id, now().replace(/[:.]/g, '-') + '-' + uuid() + '.json')
       await atomic(file, turns)
     }
+    p.conversationKey = uuid()
     p.turns = []; p.summary = ''; p.summaryThrough = 0; p.digestThrough = 0
     p.usage = freshUsage(p.windowTokens, p.reserveTokens)
     this.reindexHistory(p)
@@ -478,7 +479,10 @@ export class AgentWorkspace {
 
   // Native sessions have their own transcript and budget. Retrieve only shared references.
   workReferences(query: string) {
-    return this.references(query, 3000, false, false).dataSections
+    this.expire(this.active)
+    const { usedSources, dataSections } = this.references(query, 3000, false)
+    this.active.usage.sources = usedSources
+    return dataSections
   }
 
   private references(searchQuery: string, capacity: number, minimal: boolean, touch = true) {
@@ -733,16 +737,18 @@ export class AgentWorkspace {
     if (!within(root, path)) throw new Error('文件越过知识库边界。')
     return path
   }
-  private parse(path: string): Promise<string> {
+  parse(path: string, bytes?: Uint8Array, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted()
     return new Promise((resolve, reject) => {
       const child = fork(fileURLToPath(new URL('./knowledge-worker.js', import.meta.url)), [], {
         execPath: nodeExecutable(speechModelRoot()),
         execArgv: ['--max-old-space-size=256'], windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       })
-      this.parser = child
+      if (!bytes) this.parser = child
       let finished = false
       const finish = (error?: Error, text?: string) => {
         if (finished) return
+        signal?.removeEventListener('abort', cancel)
         finished = true; clearTimeout(timer); child.kill(); if (this.parser === child) this.parser = undefined
         if (error) reject(error); else resolve(text!)
       }
@@ -750,7 +756,9 @@ export class AgentWorkspace {
       child.once('error', (error) => finish(error))
       child.once('exit', () => finish(new Error('文件解析进程退出。')))
       child.once('message', (value: any) => value.error ? finish(new Error(value.error)) : finish(undefined, value.text))
-      child.send({ path })
+      const cancel = () => finish(new Error('文档读取已取消。'))
+      signal?.addEventListener('abort', cancel, { once: true })
+      child.send({ path, bytes: bytes && Buffer.from(bytes).toString('base64') })
     })
   }
   async maintenance(isBusy: () => boolean = () => false) {

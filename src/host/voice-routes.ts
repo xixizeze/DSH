@@ -1,4 +1,4 @@
-import { NativeWork, workError, type Agents } from './native-work'
+import { NativeWork, workError, type Agents, type Runtime } from './native-work'
 import { AgentWorkspace, ContextBudgetError } from './agent-workspace'
 import { createWorkspaceRoutes } from './workspace-routes'
 import { StreamingSpeech, writeEvent } from './streaming-output'
@@ -25,7 +25,7 @@ const failure = {
   tts: '回复已生成，本机语音合成失败。可以查看文字回复。',
 }
 
-export function createVoiceRoutes(llm: LlmService, credentials: () => CredentialStore | undefined, services: () => Agents | undefined = () => undefined) {
+export function createVoiceRoutes(llm: LlmService, credentials: () => CredentialStore | undefined, services: () => Agents | undefined = () => undefined, runtime: Runtime = {}) {
   const acceleration = new SpeechCuda()
   const speech = new SpeechProcess(acceleration)
   const recognizer = new SpeechProcess(acceleration)
@@ -34,7 +34,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   let recognizing = false
   let currentTurn: { id: string; controller: AbortController } | undefined
   const workspace = new AgentWorkspace()
-  const work = new NativeWork(workspace, services)
+  const work = new NativeWork(workspace, services, runtime)
   workspace.connectLlm(async ({ provider, model, system, user, maxTokens, signal }) => {
     let text = ''
     for await (const chunk of llm.stream({
@@ -120,6 +120,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         speech: { localAsr, localTts, streamingAsr: online.ready(), vadReady: listener.ready(), ...await credentialStatus(credentials()) },
         agent: await agent.state(),
         agentId: workspace.activeId,
+        native: work.available(), defaultCwd: work.defaultCwd,
         project: await work.project().catch(() => undefined),
       }
       sendJson(response, 200, body)
@@ -164,6 +165,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     const draft = streaming && query(request).get('draft') === '1'
     let output: StreamingSpeech | undefined
     const fromText = request.headers['content-type'] === 'application/json'
+    const native = work.available()
     const projectId = query(request).get('projectId')
     const workId = query(request).get('workId')
     if (workId !== null && (!workId || draft || !streaming || !fromText || !requestedAgent)) {
@@ -213,7 +215,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     let stage: keyof typeof failure = 'asr'
     const client = new AbortController()
     currentTurn = { id: params.get('turnId') ?? '', controller: client }
-    const timeout = AbortSignal.timeout(workId || projectId ? 180_000 : 90_000)
+    const timeout = AbortSignal.timeout(native ? 600_000 : 90_000)
     const signal = AbortSignal.any([client.signal, timeout, lifecycle.signal])
     const result: VoiceReply = { transcript: '', reply: '' }
     const turnId = params.get('turnId') ?? ''
@@ -280,26 +282,20 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         return
       }
 
-      const bound = (projectId || workId) && requestedAgent ? await work.project() : undefined
-      if ((projectId || workId) && (!bound || bound.id !== (projectId || workId) || (projectId && workId))) {
-        sendJson(response, 412, { error: '项目已切换，请刷新桌宠再发送。' })
+      const bound = native ? await work.project() : undefined
+      if ((native || projectId || workId) && (!native || !requestedAgent || bound?.id !== (projectId || workId || undefined) || (projectId && workId))) {
+        sendJson(response, 412, { error: '工作区已切换，请刷新桌宠再发送。' })
         return
       }
-      const report = (detail: string) => {
-        if (streaming && !response.destroyed && !signal.aborted) response.write(JSON.stringify({ type: 'work', detail }) + '\n')
-      }
-      let delegated = false
-      const project = bound ? { cwd: bound.cwd, delegate: async () => {
-        delegated = true
-        if (draft) return ''
-        report('正在查看项目 · ' + bound.cwd)
-        return work.reply(bound.id, workspace.activeId, turnId, result.transcript,
-          { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }, signal, report, true)
-      } } : undefined
-      if (bound && !draft && !workId && workspace.active.turns.some(t => t.id === turnId)) {
-        sendJson(response, 409, { error: '该消息已提交，请勿重复发送。' })
+      if (native && !draft && workspace.active.turns.some(t => t.id === turnId)) {
+        sendJson(response, 412, { error: '该消息已提交，请勿重复发送。' })
         return
       }
+      const nativeReply = async () => work.reply(bound?.id, workspace.activeId, turnId, result.transcript,
+        { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }, signal, event => {
+          if (!streaming && event.type === 'interaction') throw new Error('当前请求不支持交互。')
+          if (streaming && !response.destroyed && !signal.aborted) response.write(JSON.stringify(event) + '\n')
+        })
       accepted = !draft && !workId
       const commandText = result.transcript.replace(/\s+/g, '')
       const negative = /不要|不用|别|无需|先不/.test(commandText)
@@ -314,7 +310,8 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         if (compactCommand) {
           if (!draft) await workspace.command({ action: 'compact' })
           const after = draft ? before : workspace.active.usage.input
-          reply = `上下文已压缩：估算输入占用 ${before} → ${after} tokens，原始对话仍保留在归档里。`
+          reply = native && !draft ? '桌宠已整理本地历史。' + await work.compact(bound?.id, { provider, model }, signal)
+            : `上下文已压缩：估算输入占用 ${before} → ${after} tokens，原始对话仍保留在归档里。`
         } else if (draft) {
           reply = '正在整理记忆。'
         } else {
@@ -348,8 +345,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         if (!fromText) await writeEvent(response, { type: 'transcript', text: result.transcript }, signal)
         if (workId) {
           stage = 'llm'
-          result.reply = await work.reply(workId, requestedAgent!, turnId, result.transcript,
-            { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }, signal, report)
+          result.reply = await nativeReply()
           await writeEvent(response, { type: 'text', delta: result.reply }, signal)
           stage = 'tts'
           if (settings.tts !== 'off') await output.push(result.reply.slice(0, 500))
@@ -365,12 +361,15 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
           if (!draft) await output!.push(delta)
         }
         const reuse = !draft && cachedDraft?.key === draftKey && Date.now() - cachedDraft.at < 15_000 ? cachedDraft.answer : undefined
-        const answer = localAnswer ?? reuse ?? await agent.reply(provider, model, result.transcript, signal, reasoningEffort, emit, project)
+        if (native && !localAnswer) {
+          localAnswer = { reply: draft ? '' : await nativeReply(), usedClock: false }
+        }
+        const answer = localAnswer ?? reuse ?? await agent.reply(provider, model, result.transcript, signal, reasoningEffort, emit)
         if (localAnswer || reuse) await emit((localAnswer ?? reuse)!.reply)
-        if (draft && !delegated && !answer.usedClock) cachedDraft = { key: draftKey, at: Date.now(), answer }
+        if (draft && !native && !answer.usedClock) cachedDraft = { key: draftKey, at: Date.now(), answer }
         result.reply = answer.reply
         result.usedClock = answer.usedClock
-        result.sources = workspace.active.usage.sources
+        if (!native || (!compactCommand && !memoryCommand && !draft)) result.sources = workspace.active.usage.sources
         stage = 'tts'
         if (!draft) await output.finish()
         signal.throwIfAborted()
@@ -386,8 +385,9 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       }
 
       stage = 'llm'
+      if (native && !localAnswer) localAnswer = { reply: await nativeReply(), usedClock: false }
       const answer = localAnswer ?? await agent.reply(provider, model, result.transcript, signal, reasoningEffort,
-        async (delta) => { partialReply += delta }, project)
+        async (delta) => { partialReply += delta })
       result.reply = answer.reply
       result.usedClock = answer.usedClock
       stage = 'tts'
@@ -402,7 +402,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     } catch (error) {
       if (response.headersSent && streaming) {
         if (!response.destroyed) {
-          response.end(JSON.stringify({ type: 'error', error: client.signal.aborted ? '本轮对话已取消。' : timeout.aborted ? '处理超时。' : (workId || projectId) && stage === 'llm' ? workError(error) : failure[stage] }) + '\n')
+          response.end(JSON.stringify({ type: 'error', error: client.signal.aborted ? '本轮对话已取消。' : timeout.aborted ? '处理超时。' : native && stage === 'llm' ? workError(error) : failure[stage] }) + '\n')
         }
         client.abort()
         return

@@ -12,7 +12,7 @@
 | 4 | [src/host/voice-routes.ts](src/host/voice-routes.ts) | 看 `transcribe` 怎样返回转写，`turn` 怎样调用模型与语音合成 |
 | 5 | [src/host/speech-worker.ts](src/host/speech-worker.ts) | 看人声检测、识别和合成的参数，调整本机语音模型和音色时重点看这里 |
 
-想先了解手动录音，从面板的 `finish` 进入，再看 [voice-audio.ts](src/client/voice-audio.ts) 和 [voice-turn-api.ts](src/client/voice-turn-api.ts)。人格和记忆在 [agent-workspace.ts](src/host/agent-workspace.ts)。聊天自动调用项目工具先读 [agent.ts](src/host/agent.ts) 和 [native-work.ts](src/host/native-work.ts)。
+想先了解手动录音，从面板的 `finish` 进入，再看 [voice-audio.ts](src/client/voice-audio.ts) 和 [voice-turn-api.ts](src/client/voice-turn-api.ts)。人格和记忆在 [agent-workspace.ts](src/host/agent-workspace.ts)。聊天自动调用工具先读 [voice-routes.ts](src/host/voice-routes.ts) 和 [native-work.ts](src/host/native-work.ts)。
 
 ## 文件树
 
@@ -49,6 +49,7 @@ dsh_plg/
     │   ├── AccelerationSettings.tsx
     │   ├── AgentSettings.tsx
     │   ├── VoiceConversation.tsx
+    │   ├── DshPrompt.tsx
     │   ├── WorkBar.tsx
     │   ├── SpeechSettings.tsx
     │   ├── SettingsDrawer.tsx
@@ -71,6 +72,7 @@ dsh_plg/
     │   ├── streaming-device.ts
     │   ├── speech-process.ts
     │   ├── speech-worker.ts
+    │   ├── dsh-interactions.ts
     │   ├── native-work.ts
     │   ├── work-files.ts
     │   ├── voice-routes.ts
@@ -109,7 +111,8 @@ dsh_plg/
 | [src/client/AccelerationSettings.tsx](src/client/AccelerationSettings.tsx) | 显示设备、安装状态和上次 ASR/TTS 使用的后端 | 修改本机加速设置时 |
 | [src/client/AgentSettings.tsx](src/client/AgentSettings.tsx) | 编辑、保存或恢复人格提示词 | 改人格设置表单时 |
 | [src/client/SettingsDrawer.tsx](src/client/SettingsDrawer.tsx) | 设置抽屉：纵向分类放置语音、模型、智能体、记忆、知识库、上下文、存储和设备检查 | 调整设置分类或布局时 |
-| [src/client/WorkBar.tsx](src/client/WorkBar.tsx) | 绑定或解除只读目录，查看已有项目记录 | 改聊天中的项目设置时 |
+| [src/client/DshPrompt.tsx](src/client/DshPrompt.tsx) | 展示 DSH 审批和提问卡片，提交一次性答案 | 改授权界面时 |
+| [src/client/WorkBar.tsx](src/client/WorkBar.tsx) | 切换默认工作区与项目目录，查看已有项目记录 | 改聊天中的项目设置时 |
 | [src/client/SpeechSettings.tsx](src/client/SpeechSettings.tsx) | 本机或云端引擎选择、音色和密钥表单 | 改语音设置项或密钥操作时 |
 | [src/client/panel-api.ts](src/client/panel-api.ts) | 发起面板 JSON 请求并整理人可读的错误 | 改面板的请求错误提示时 |
 | [src/client/styles.ts](src/client/styles.ts) | 面板的色彩、录音控件、气泡和窄窗口布局 | 调整面板视觉与布局时 |
@@ -120,7 +123,7 @@ dsh_plg/
 | [src/client/voice-turn-api.ts](src/client/voice-turn-api.ts) | 调用转写、模型回复和取消接口，并合并分段文字 | 修改识别请求、合并规则或取消交互时 |
 | [src/client/voice-audio.ts](src/client/voice-audio.ts) | 录制音频、生成 PCM 和播放 WAV | 改录音格式、重采样或播放实现时 |
 | [src/host/index.ts](src/host/index.ts) | DSH Host 入口，装配和清理本地 HTTP 路由 | 接会话、模型或其他 Host 功能时 |
-| [src/host/agent.ts](src/host/agent.ts) | 保存人格、组合最近对话并运行一次本机时间工具调用 | 改对话上下文、人格存储或 Agent 工具时 |
+| [src/host/agent.ts](src/host/agent.ts) | 保存人格和聊天记录，在缺少原生服务时提供简单对话和时钟工具 | 改对话上下文、人格存储或 Agent 工具时 |
 | [src/host/deepseek-speech.ts](src/host/deepseek-speech.ts) | DeepSeek ASR/TTS HTTP 接入和 DSH 凭据引用 | 改云端语音接口、超时或错误信息时 |
 | [src/host/http.ts](src/host/http.ts) | 限制路由请求来源和大小，统一读取请求与发送 JSON | 修改路由请求规则时 |
 | [src/host/listen-routes.ts](src/host/listen-routes.ts) | 提供采样脚本和本机检测接口，维护连续会话的使用权和退出 | 修改连续模式的本机服务时 |
@@ -130,8 +133,9 @@ dsh_plg/
 | [src/host/streaming-device.ts](src/host/streaming-device.ts) | 用自带音频测试 Zipformer，按显卡保存测速结果 | 调整流式 CPU / CUDA 选择策略时 |
 | [src/host/speech-process.ts](src/host/speech-process.ts) | 启动、复用和取消语音子进程，CUDA 失败时回退 CPU | 改推理隔离、超时或取消行为时 |
 | [src/host/speech-worker.ts](src/host/speech-worker.ts) | 用 sherpa-onnx 运行人声检测、本机识别和合成 | 改 ASR/TTS 引擎、参数或音色时 |
-| [src/host/native-work.ts](src/host/native-work.ts) | **原生项目助手**，管理 DSH Agent、会话恢复、权限和工具进度 | 调整原生 Agent 时 |
-| [src/host/work-files.ts](src/host/work-files.ts) | 校验工作目录，浏览、搜索和读取项目文本 | 调整只读范围时 |
+| [src/host/dsh-interactions.ts](src/host/dsh-interactions.ts) | 匹配请求编号、校验回答，处理拒绝、超时与取消 | 改交互协议时 |
+| [src/host/native-work.ts](src/host/native-work.ts) | **原生聊天入口**，管理 DSH 预设、会话、文档工具和执行进度 | 调整原生 Agent 时 |
+| [src/host/work-files.ts](src/host/work-files.ts) | 校验所选 Windows 工作目录 | 改目录选择条件时 |
 | [src/host/voice-routes.ts](src/host/voice-routes.ts) | 提供模型列表、思考等级、转写、整轮文本、取消、TTS 和 Agent 接口 | 改模型选择、错误处理或对话顺序时 |
 | [src/shared/contract.ts](src/shared/contract.ts) | Host 和客户端共享的常量与接口类型 | 修改双方都要使用的路由或数据字段时 |
 
@@ -147,4 +151,4 @@ dsh_plg/
 | `dist/client.js` | `npm run build` 生成的客户端入口，DSH 的客户端模块加载器加载它 |
 | `dist/microphone.js` | `npm run build` 生成的实时麦克风 AudioWorklet 脚本 |
 | `dist/speech-worker.js` | `npm run build` 生成的本机语音推理子进程入口 |
-| `dsh-voice-pet-0.11.0.tgz` | `npm pack` 生成的安装归档，改版本后文件名也会变化 |
+| `dsh-voice-pet-0.12.0.tgz` | `npm pack` 生成的安装归档，改版本后文件名也会变化 |

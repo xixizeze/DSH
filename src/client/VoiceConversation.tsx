@@ -9,6 +9,8 @@ import { StreamingPlayback, startVoiceAudio, type VoiceAudio } from './voice-aud
 import { startContinuousVoice, type ContinuousPhase } from './continuous-voice'
 import { transcribeRecording } from './voice-turn-api'
 import { streamReply } from './streaming-api'
+import type { Interaction } from '../shared/contract'
+import { DshPrompt } from './DshPrompt'
 import { WorkBar } from './WorkBar'
 import { SettingsDrawer } from './SettingsDrawer'
 
@@ -59,6 +61,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   const [elapsed, setElapsed] = useState(0)
   const [level, setLevel] = useState(0)
   const [projectsOpen, setProjectsOpen] = useState(false)
+  const [prompts, setPrompts] = useState<Interaction[]>([])
+  const interaction = (request: Interaction) => setPrompts(previous => [...previous, request])
   const [progress, setProgress] = useState<string[]>([])
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState('')
@@ -192,6 +196,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     setContinuous(false)
     setLevel(0)
     onActiveChange(false)
+    setPrompts([])
     setPhase('idle')
   }
 
@@ -223,6 +228,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
       await startContinuousVoice({
         agentId: catalog.agentId, provider: catalog.provider, model, speech: muted ? { ...speech, tts: 'off' } : speech, interrupt,
         projectId: catalog.project?.id,
+        native: catalog.native, interaction,
         progress: detail => setProgress(previous => [...previous, detail]),
         getReasoningEffort: () => latestEffort.current,
         phase(value) {
@@ -233,6 +239,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
             setError('')
             setResult(undefined)
           }
+          if (value !== 'processing') setPrompts([])
           setPhase(value)
         },
         level(value) {
@@ -318,6 +325,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
         speech: playback ? speech : { ...speech, tts: 'off' }, reasoningEffort,
       }, crypto.randomUUID(), controller.signal, async event => {
         if (active.current !== session) return
+        if (event.type === 'interaction') interaction(event.request)
+        if (event.type === 'preview') setResult({ transcript: text, reply: event.text })
         if (event.type === 'work') setProgress(previous => [...previous, event.detail])
         if (event.type === 'text') {
           replyText += event.delta
@@ -354,6 +363,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
       })
       setCatalog((previous) => previous && ({ ...previous, agent }))
       setResult(undefined)
+      setProgress([])
+      setNotice('')
       setAgentNotice(action === 'save' ? '人格已保存，已开启新对话。' : '已开启新对话。')
       return true
     } catch (cause) {
@@ -381,9 +392,10 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           <p className="dvp-muted">{status}</p>
         </div>
         <div className="dvp-head-actions">
-          <button type="button" disabled={controlsDisabled || !catalog?.agentId} aria-expanded={projectsOpen}
-            title={catalog?.project?.cwd} onClick={() => setProjectsOpen(!projectsOpen)}>
-            {projectsOpen ? '收起项目' : catalog?.project ? '只读 · ' + catalog.project.cwd.split(/[\\/]/).at(-1) : '绑定项目'}
+          <button type="button" disabled={controlsDisabled || !catalog} onClick={() => void updateAgent('reset')}>新对话</button>
+          <button type="button" disabled={controlsDisabled || !catalog?.native} aria-expanded={projectsOpen}
+            title={catalog?.project?.cwd ?? catalog?.defaultCwd} onClick={() => setProjectsOpen(!projectsOpen)}>
+            {projectsOpen ? '收起项目' : catalog?.project ? '工作区 · ' + catalog.project.cwd.split(/[\\/]/).at(-1) : catalog?.native ? 'DSH 工作区' : '仅聊天'}
           </button>
           <span className="dvp-tag">{speech.asr === 'local' ? '本机识别' : speech.asr === 'deepseek' ? '云端识别' : '文字输入'}</span>
           <span className="dvp-tag">{speech.tts === 'local' ? '本机播报' : speech.tts === 'deepseek' ? '云端播报' : '文字回复'}</span>
@@ -392,12 +404,12 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
       </header>
 
       <div className="dvp-chat">
-        {projectsOpen && catalog?.agentId && <WorkBar key={catalog.agentId} agentId={catalog.agentId}
+        {projectsOpen && catalog?.agentId && <WorkBar defaultCwd={catalog.defaultCwd} key={catalog.agentId} agentId={catalog.agentId}
           disabled={controlsDisabled} change={project => {
             setCatalog(previous => previous && ({ ...previous, project }))
             setProjectsOpen(false)
             setProgress([])
-            setNotice(project ? '已绑定 ' + project.cwd + '，可以直接问我项目问题。' : '已解除绑定，现有对话和任务记录保留。')
+            setNotice(project ? '已绑定 ' + project.cwd + '，可以直接问我项目问题。' : '已返回默认工作区，DSH 工具仍然可用。')
           }} />}
         <div className="dvp-transcript" ref={transcriptPane} aria-live="polite">
           {(turns ?? []).map((turn, index) => <React.Fragment key={index}>
@@ -420,9 +432,11 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           {agentNotice && <p className="dvp-muted" role="status">{agentNotice}</p>}
           {notice && <p className="dvp-muted" role="status">{notice}</p>}
           {!turns?.length && !result && !error && !notice
-            && <p className="dvp-muted dvp-chat-empty">{catalog?.project ? '可以聊日常，也可以直接说「帮我看看项目的 README」。' : '可以打字、录音，或开启连续会话。绑定项目后还可以直接查阅文件。'}</p>}
+            && <p className="dvp-muted dvp-chat-empty">{catalog?.native ? '可以直接问我文件内容，或让我整理资料。连续语音也会调用 DSH 工具，部分操作可直接执行。' : '可以打字、录音，或开启连续会话。'}</p>}
         </div>
 
+        {prompts[0] && catalog?.agentId && <DshPrompt key={prompts[0].nonce} request={prompts[0]}
+          agentId={catalog.agentId} close={() => setPrompts(prev => prev.filter(p => p.nonce !== prompts[0].nonce))} />}
         <div className="dvp-composer-area">
           {continuous && phase !== 'idle' ? (
             <div className="dvp-voice-bar">

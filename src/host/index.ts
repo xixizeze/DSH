@@ -3,12 +3,16 @@ import { HEALTH_PATH, PANEL_ID, type HostHealth } from '../shared/contract'
 import { createVoiceRoutes } from './voice-routes'
 import type { RouteHandler } from './http'
 import type { LlmService } from './agent'
-import type { Agents } from './native-work'
+import type { DshEvents } from './dsh-interactions'
+import type { Agents, Compaction, Presets } from './native-work'
 import type { CredentialStore } from './deepseek-speech'
 
 type Dispose = () => void
 
 interface HostContext {
+  on?: DshEvents['on']
+  get?(name: 'compaction'): Compaction | undefined
+  get?(name: 'agentPresets'): Presets | undefined
   effect(start: () => Dispose, label?: string): unknown
   webServer: {
     register(route: { kind: 'exact'; path: string; handler: RouteHandler }): Dispose
@@ -24,7 +28,9 @@ export const inject = ['webServer', 'llm']
 
 export function apply(ctx: HostContext): void {
   ctx.effect(() => {
-    const voice = createVoiceRoutes(ctx.llm, () => ctx.get?.('credentials'), () => ctx.get?.('sessionPersistence') ? ctx.get?.('agents') : undefined)
+    const voice = createVoiceRoutes(ctx.llm, () => ctx.get?.('credentials'), () => ctx.get?.('sessionPersistence') ? ctx.get?.('agents') : undefined,
+      { events: ctx.on ? ctx as DshEvents : undefined, presets: () => ctx.get?.('agentPresets'),
+        compaction: () => ctx.get?.('compaction') })
     const unregister = [{ path: HEALTH_PATH, handler: serveHealth }, ...voice.routes].map(
       (route) => ctx.webServer.register({ kind: 'exact', ...route }),
     )

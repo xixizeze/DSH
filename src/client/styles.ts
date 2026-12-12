@@ -118,6 +118,9 @@ export const styles = `
   border-radius: 18px; background: var(--card); overflow: hidden; }
 .dvp-work { max-height: 42%; overflow: auto; overflow-wrap: anywhere; display: grid; gap: 7px; padding: 12px 16px; background: var(--inset); border-bottom: 1px solid var(--line); font-size: 13px; }
 .dvp-work .dvp-composer-row { align-items: center; flex-wrap: wrap; }
+.dvp-approval { flex-shrink: 0; border-top: 1px solid var(--line); }
+.dvp-approval pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.dvp-approval label { display: block; padding: 4px; }
 .dvp-work select { flex: 1; min-width: 110px; max-width: 100%; }
 .dvp-work small, .dvp-work-path { color: var(--muted); overflow-wrap: anywhere; }
 .dvp-transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }

@@ -33,6 +33,7 @@ export interface Library {
   scannedAt?: string; error?: string
 }
 export interface AgentProfile {
+  conversationKey?: string
   id: string; name: string; persona: string; libraryIds: string[]; turns: SavedTurn[]
   memories: MemoryEntry[]; excludedEvidence: string[]; summary: string; summaryThrough: number
   windowTokens: number; reserveTokens: number; memoryDays: number

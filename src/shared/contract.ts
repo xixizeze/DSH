@@ -95,6 +95,8 @@ export interface SpeechAvailability {
 }
 
 export interface ModelCatalog {
+  native?: boolean
+  defaultCwd?: string
   project?: WorkItem
   agentId?: string
   provider: string
@@ -128,7 +130,21 @@ export const STREAM_ASR_PATH = '/voice-pet/v1/stream-asr'
 export const WORK_PATH = '/voice-pet/v1/work'
 export interface WorkItem { id: string; cwd: string; title: string }
 export interface WorkState { linked?: string; error?: string; items: WorkItem[]; selected?: string; history: AgentTurn[] }
+export interface WorkQuestion {
+  id: string; question: string; detail?: string; multiSelect?: boolean
+  options?: { label: string; description?: string }[]
+  intent?: { kind: string }
+}
+export interface Interaction {
+  nonce: string
+  tool?: string
+  reason?: string
+  args?: string
+  questions?: WorkQuestion[]
+}
 export type TurnEvent =
+  | { type: 'interaction'; request: Interaction }
+  | { type: 'preview'; text: string }
   | { type: 'work'; detail: string }
   | { type: 'transcript'; text: string }
   | { type: 'text'; delta: string }

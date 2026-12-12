@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import { WORK_PATH, type WorkItem, type WorkState } from '../shared/contract'
 import { describeError, getJson } from './panel-api'
 
-export function WorkBar({ agentId, disabled, change }: {
-  agentId: string; disabled: boolean; change: (project?: WorkItem) => void
+export function WorkBar({ agentId, disabled, change, defaultCwd }: {
+  defaultCwd?: string; agentId: string; disabled: boolean; change: (project?: WorkItem) => void
 }) {
   const [cwd, setCwd] = useState('')
   const [state, setState] = useState<WorkState>()
@@ -38,8 +38,8 @@ export function WorkBar({ agentId, disabled, change }: {
 
   const blocked = disabled || loading
   return <div className="dvp-work">
-    <strong>聊天中的项目访问 · 只读</strong>
-    <small>绑定后，文字和连续语音都能按需查阅项目。相关文件片段会发给所选模型，回答会进入聊天和记忆。请选不含敏感资料的目录。</small>
+    <strong>DSH 工作区 · {state?.items.find(x => x.id === state.linked)?.cwd ?? defaultCwd}</strong>
+    <small>可选项目目录，或使用默认目录。文字与连续语音可按 DSH 权限读写文件、执行命令和访问目录外路径。部分操作无需确认，资料可能发送给模型。</small>
     <form className="dvp-composer-row" onSubmit={e => { e.preventDefault(); if (!blocked && cwd.trim()) void load('create') }}>
       <input className="dvp-text-input" value={cwd} onChange={e => setCwd(e.target.value)}
         disabled={blocked} aria-label="工作目录" placeholder="本机项目目录，如 E:\MyDIY\dsh_plg" />
@@ -50,7 +50,7 @@ export function WorkBar({ agentId, disabled, change }: {
         {state.items.map(x => <option key={x.id} value={x.id}>{x.id === state.linked ? '当前 · ' : ''}{x.cwd} · {x.title}</option>)}
       </select>
       {state.selected !== state.linked && <button disabled={blocked} onClick={() => void load('bind', state.selected)}>使用此项目</button>}
-      {state.linked && <button disabled={blocked} onClick={() => void load('unbind')}>解除绑定</button>}
+      {state.linked && <button disabled={blocked} onClick={() => void load('unbind')}>返回默认目录</button>}
       <button disabled={blocked} onClick={() => void load('list', state.selected)}>查看任务记录</button>
     </div>}
     {loading && <small>正在读取项目…</small>}

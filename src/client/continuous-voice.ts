@@ -1,6 +1,6 @@
 import {
   MAX_PCM_BYTES, MAX_TRANSCRIPT_CHARS, LISTEN_PATH, VAD_FRAME_BYTES, WORKLET_PATH,
-  type EndpointMode, type VoiceReply,
+  type Interaction, type TurnEvent, type EndpointMode, type VoiceReply,
 } from '../shared/contract'
 import { getJson } from './panel-api'
 import { microphoneOptions, StreamingPlayback } from './voice-audio'
@@ -12,6 +12,8 @@ import { closeOnlineAsr, onlineAsr, streamAudioTurn, streamReply } from './strea
 export type ContinuousPhase = 'listening' | 'recording' | 'processing' | 'speaking'
 
 interface Settings extends VoiceTurnOptions {
+  native?: boolean
+  interaction?(request: Interaction): void
   interrupt: boolean
   getReasoningEffort(): string | undefined
   phase(value: ContinuousPhase): void
@@ -131,7 +133,7 @@ export async function startContinuousVoice(settings: Settings, signal: AbortSign
     current.transcript = merged
     settings.result({ transcript: merged, reply: '' })
     cancelDraft(current)
-    if (current.ended || !transcript) return
+    if (settings.native || current.ended || !transcript) return
     // Chat APIs cannot append input to an in-flight prompt: replace the speculative
     // generation whenever the online hypothesis changes. Never speak or remember drafts.
     current.timer = setTimeout(() => {
@@ -232,8 +234,10 @@ export async function startContinuousVoice(settings: Settings, signal: AbortSign
       } else if (!current.pcm.length) {
         throw new Error('这次没有听到声音，请再说一次。')
       }
-      const onEvent = async (event: { type: string; detail?: string; delta?: string; audio?: string; text?: string; result?: VoiceReply }) => {
+      const onEvent = async (event: TurnEvent) => {
         if (round !== current) return
+        if (event.type === 'interaction') settings.interaction?.(event.request)
+        if (event.type === 'preview') settings.result({ transcript: current.transcript, reply: event.text })
         if (event.type === 'work' && event.detail) settings.progress?.(event.detail)
         if (event.type === 'transcript' && event.text) {
           // 云端识别没有增量字幕，服务端在整句识别完成后单独回传一次。

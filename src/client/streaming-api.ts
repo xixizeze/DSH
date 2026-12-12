@@ -41,7 +41,7 @@ async function streamTurn(
   params: URLSearchParams, init: { body: BodyInit; headers: Record<string, string> }, signal: AbortSignal,
   onEvent: (event: TurnEvent) => Promise<void>,
 ): Promise<VoiceReply> {
-  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(params.has('projectId') ? 190_000 : 95_000)])
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(610_000)])
   let response: Response
   for (let attempt = 0; ; attempt++) {
     requestSignal.throwIfAborted()

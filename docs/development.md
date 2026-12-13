@@ -1,5 +1,10 @@
 # 开发手册
 
+## 0.13.2 文档更新
+
+- README 重写：补充 0.9–0.13 的语音/文字输入、设置抽屉、原生 Agent 与工作区、聊天渲染（Markdown、代码高亮、公式、表格、路径定位）等说明，清理 0.8.0/0.12.0 的旧版本号与旧安装步骤。
+- 修正工作区、接入说明和开发手册里的过期打包文件名。
+
 ## 0.13.1 表格与高亮配色修正
 
 - **表格铺满气泡**：表格外包 `dvp-md-table` 容器并设置 `width: 100%`，气泡通过 `:has(.dvp-md-table)` 撑到对话区宽度，表格在气泡内居中；窄屏时横向滚动。
@@ -224,7 +229,7 @@ npm run setup:models
 npm run check
 npm pack
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.12.0.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.13.1.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage
 ~~~
 

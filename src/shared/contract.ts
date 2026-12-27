@@ -109,6 +109,7 @@ export interface ModelCatalog {
 }
 
 export interface AgentTurn {
+  petId?: import('./desktop-pet').PetId
   id?: string
   transcript: string
   reply: string
@@ -122,7 +123,7 @@ export interface AgentState {
 }
 
 export interface VoiceReply extends AgentTurn {
-  aside?: { speaker: string; sleeping?: boolean }
+  aside?: { speaker: string; sleeping?: boolean; screenId?: string }
   sources?: KnowledgeSource[]
   turns?: AgentTurn[]
   audio?: string
@@ -147,6 +148,7 @@ export interface Interaction {
   questions?: WorkQuestion[]
 }
 export type TurnEvent =
+  | { type: 'screen-countdown'; seconds: 3 }
   | { type: 'interaction'; request: Interaction }
   | { type: 'preview'; text: string }
   | { type: 'work'; detail: string }

@@ -322,6 +322,8 @@ namespace DshPet {
 
         void Tick() {
             var now = clock.ElapsedMilliseconds;
+            UpdateCountdown(now);
+            RemoveTemporary(now);
             if (pendingTap > 0 && now >= pendingTap) {
                 pendingTap = 0;
                 PetHead();
@@ -378,6 +380,7 @@ namespace DshPet {
                     SetLeisure(Value(data, "idleMode", idleMode), Value(data, "idleMinutes", idleMinutes));
                     sleeping = Value(data, "sleeping", sleeping);
                     focus = Value(data, "focusSeconds", focus);
+                    ApplyChatState(Value(data, "sharedChat", sharedChat), Value(data, "chatKey", chatKey));
                     busy = Value(data, "busy", busy);
                     leader = Value(data, "leader", leader);
                     model = Value(data, "model", model);
@@ -396,11 +399,38 @@ namespace DshPet {
                 case "bubble":
                     Notice(Value(data, "text", ""), Value(data, "mood", "done"), 7500);
                     break;
+                case "history":
+                    ReplaceHistory(data);
+                    break;
+                case "screen-countdown":
+                    if (!sharedChat || !chatting || !busy || chatKey.Length == 0 ||
+                        Value(data, "chatKey", "") != chatKey) break;
+                    long now = clock.ElapsedMilliseconds;
+                    screenDeadline = now + Math.Min(3, Math.Max(0, Value(data, "seconds", 0))) * 1000;
+                    UpdateCountdown(now);
+                    break;
+                case "forget-screen":
+                    if (sharedChat && chatKey.Length > 0 && Value(data, "chatKey", "") == chatKey)
+                        RemoveTemporary(long.MaxValue);
+                    break;
                 case "reply":
+                    if (Value(data, "chatKey", "") != chatKey || (sharedChat && chatKey.Length == 0)) break;
+                    EndCountdown();
                     bool error = Value(data, "error", false);
+                    string response = Value(data, "text", "");
+                    bool ephemeral = Value(data, "ephemeral", false);
                     busy = false;
-                    AddMessage(Value(data, "text", ""), false, error);
+                    if (ephemeral) ShowTemporary(response, error, Value(data, "expiresInMs", 120000));
+                    else if (chatting && pendingQuestion != null && Value(data, "retry", false) && input.Text.Length == 0) {
+                        input.Text = pendingQuestion;
+                        input.CaretIndex = input.Text.Length;
+                    }
+                    pendingQuestion = null;
+                    pendingBubble = null;
+                    bool hasText = !String.IsNullOrWhiteSpace(response);
+                    if (!ephemeral && hasText && (!sharedChat || chatting)) AddMessage(response, false, error);
                     RefreshChat();
+                    if (!hasText || (ephemeral && !chatting)) break;
                     if (chatting && petId == "deepseek" && !sleeping) {
                         replyMood = error ? "error" : "speaking";
                         replyUntil = clock.ElapsedMilliseconds + 2450;
@@ -410,10 +440,8 @@ namespace DshPet {
                         Notice(error ? "回复遇到了问题，双击查看。" : "有新回复啦，双击查看。", error ? "error" : "done", 6200);
                     break;
                 case "clear":
-                    busy = false;
-                    replyUntil = 0;
-                    messages.Children.Clear();
-                    input.Clear();
+                    if (data.ContainsKey("chatKey") && Value(data, "chatKey", "") != chatKey) break;
+                    ResetChat();
                     RefreshChat();
                     break;
             }

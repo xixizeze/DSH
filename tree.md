@@ -63,10 +63,12 @@ dsh_plg/
 │   ├── GlanceFixtures.cs
 │   ├── PetFixtures.cs
 │   ├── companion-smoke.mjs
+│   ├── scene-smoke.mjs
 │   ├── continuous-smoke.mjs
 │   ├── markdown-smoke.mjs
 │   ├── package-smoke.mjs
 │   ├── pet-smoke.mjs
+│   ├── shared-chat-smoke.mjs
 │   ├── streaming-smoke.mjs
 │   ├── team-smoke.mjs
 │   ├── tidy-smoke.mjs
@@ -114,6 +116,7 @@ dsh_plg/
     │   ├── agent-workspace.ts
     │   ├── activity.ts
     │   ├── companion.ts
+    │   ├── work-scene.ts
     │   ├── desktop-pet.ts
     │   ├── desktop-tidy.ts
     │   ├── team.ts
@@ -172,9 +175,11 @@ dsh_plg/
 | [docs/development.md](docs/development.md) | 本地开发、真实 DSH 安装联调、故障定位及下一阶段说明 | 联调方式或研发阶段变化时 |
 | [scripts/build.mjs](scripts/build.mjs) | 打包 Host 和客户端。前端包在运行时使用 DSH 提供的 React | 源码入口、产物路径或 DSH 客户端加载方式变化时 |
 | [build-glance.mjs](scripts/build-glance.mjs) 和 [GlanceFixtures.cs](scripts/GlanceFixtures.cs) | 编译 Windows 窗口助手，用虚构窗口与合成图像检验采样和文字识别 | 改 Windows API、OCR 语言、隐私过滤或编译引用时 |
+| [scene-smoke.mjs](scripts/scene-smoke.mjs) | 验证工作意图、临时目标和读屏追问 | 改跨窗口上下文或预览授权时 |
 | [companion-smoke.mjs](scripts/companion-smoke.mjs) | 离线验证陪伴模式 | 改采样、提示、活动记录、读屏或主代理隔离时 |
 | [tidy-smoke.mjs](scripts/tidy-smoke.mjs) | 注入模拟桌面，在临时目录测试整理与撤销 | 改移动前检查、确认机制或撤销记录时 |
 | [build-pet.mjs](scripts/build-pet.mjs)、[PetFixtures.cs](scripts/PetFixtures.cs) 和 [pet-smoke.mjs](scripts/pet-smoke.mjs) | 编译桌宠、离屏绘制、模拟进程通信 | 改桌宠动作、空闲模式或设置持久化时 |
+| [shared-chat-smoke.mjs](scripts/shared-chat-smoke.mjs) | 模拟主代理、多挂件和原生工作会话 | 改双向聊天、历史同步和隔离时 |
 | [scripts/setup-models.mjs](scripts/setup-models.mjs) | 下载、校验和解包本机模型 | 更新模型下载流程时 |
 | [scripts/work-smoke.mjs](scripts/work-smoke.mjs) | 用模拟宿主和真实临时目录检查会话隔离、恢复、工具边界及草稿拦截 | 修改工作模式后 |
 | [scripts/smoke.mjs](scripts/smoke.mjs) | 快速检查 Host 状态路由和卸载、客户端包注册、侧栏点击与面板渲染 | 修改经过这些边界的行为时 |
@@ -204,6 +209,7 @@ dsh_plg/
 | [src/client/voice-turn-api.ts](src/client/voice-turn-api.ts) | 调用转写、模型回复和取消接口，并合并分段文字 | 修改识别请求、合并规则或取消交互时 |
 | [src/client/voice-audio.ts](src/client/voice-audio.ts) | 录制音频、生成 PCM 和播放 WAV | 改录音格式、重采样或播放实现时 |
 | [src/host/index.ts](src/host/index.ts) | DSH Host 入口，装配和清理本地 HTTP 路由 | 接会话、模型或其他 Host 功能时 |
+| [work-scene.ts](src/host/work-scene.ts) | 工作目标、最近活动、读屏口令和追问识别 | 改临时场景或读屏授权时 |
 | [companion.ts](src/host/companion.ts) 和 [activity.ts](src/host/activity.ts) | 陪伴采样与活动处理、读屏和对话衔接 | 改采样间隔、活动分类、记录与分享范围时 |
 | [windows/Glance.cs](windows/Glance.cs) | 查询合规的窗口应用名，单次读取前台窗口文字 | 改窗口筛选、空闲判断或 OCR 时 |
 | [desktop-tidy.ts](src/host/desktop-tidy.ts) | 预览、核验一次性确认、移动快捷方式、记录撤销信息 | 改分组、路径校验与撤销时 |
@@ -243,4 +249,4 @@ dsh_plg/
 | `dist/speech-worker.js` | `npm run build` 生成的本机语音推理子进程入口 |
 | `dist/glance.exe` | 窗口助手，单次调用结束后退出 |
 | `dist/desktop-pet.exe` | Windows WPF 桌宠，按角色启动独立进程 |
-| `dsh-voice-pet-0.21.0.tgz` | `npm pack` 生成的安装归档，改版本后文件名也会变化 |
+| `dsh-voice-pet-0.22.0.tgz` | `npm pack` 生成的安装归档，改版本后文件名也会变化 |

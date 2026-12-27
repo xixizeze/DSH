@@ -36,6 +36,7 @@ export interface CompanionView {
   today: string
   tip?: { at: number; text: string }
   error?: string
-  screen?: { at: number; app: string; text: string; id: string }
+  scene?: { goal?: string; until?: number; recent: { category: Category; at: number }[] }
+  screen?: { at: number; app: string; text: string; id: string; question?: string }
   answer?: string
 }

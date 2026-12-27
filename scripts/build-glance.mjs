@@ -21,7 +21,8 @@ export function buildGlance(fixtures = false) {
   execFileSync(join(framework, 'csc.exe'), [
     '/nologo', '/utf8output', '/codepage:65001', '/platform:x64', '/target:exe', '/optimize+', '/out:' + output,
     ...refs.map(file => '/reference:' + file), join(root, 'windows/Glance.cs'),
-    ...(fixtures ? ['/main:DshGlance.GlanceFixtures', join(root, 'scripts/GlanceFixtures.cs')] : []),
+    ...(fixtures ? ['/reference:' + join(framework, 'System.Windows.Forms.dll'),
+      '/main:DshGlance.GlanceFixtures', join(root, 'scripts/GlanceFixtures.cs')] : []),
   ], options)
   return output
 }

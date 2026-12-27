@@ -118,8 +118,11 @@ export const desktopPetStyles = `
   color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:8px;
 }
 .dvp-pet-chat { border-top:1px solid var(--line); padding-top:12px; }
-.dvp-pet-chat span { color:var(--teal); font-size:12px; }
+.dvp-pet-chat span { min-width:0; color:var(--teal); font-size:12px; }
+.dvp-pet-share { display:flex; gap:8px; align-items:center; width:100%; cursor:pointer; font-weight:650; }
+.dvp .dvp-pet-share input { flex:none; width:16px; height:16px; min-height:0; padding:0; margin:0; accent-color:var(--tone); }
 .dvp-pet-chat p { width:100%; }
+.dvp .dvp-pet-origin { display:block; color:var(--teal); font-size:11px; font-weight:600; margin:0 0 4px; }
 
 @media (prefers-reduced-motion:no-preference) {
   .dvp-pet-card[data-calm=false] .dvp-portrait img { transition:transform .24s ease-out; }

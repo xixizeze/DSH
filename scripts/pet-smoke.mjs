@@ -41,7 +41,7 @@ function launch(emit, exit) {
     last(type) { return messages.findLast(m => m.type === type) },
     get state() { return win.last('state') },
     get reply() { return win.last('reply')?.text },
-    ask(text) { emit({ type: 'ask', text }) },
+    ask(text) { emit({ type: 'ask', text, chatKey: win.state.chatKey }) },
   }
   return win
 }
@@ -69,7 +69,7 @@ async function request(data, expected = 200, id = workspace.activeId) {
   return JSON.parse(body)
 }
 const set = (petId, changes, status) => request({ action: 'settings', petId, ...changes }, status)
-const open = petId => set(petId, { enabled: true, provider: 'private-provider', model: 'model-' + petId })
+const open = petId => set(petId, { sharedChat: false, enabled: true, provider: 'private-provider', model: 'model-' + petId })
 const bubbles = () => Object.values(windows).flatMap(w => w.messages).filter(m => m.type === 'bubble')
 const ids = ['cat', 'penguin', 'deepseek']
 try {
@@ -200,7 +200,7 @@ try {
   const first = calls.at(-1)
   assert.equal(first.最近聊天[0].question, 'private-penguin')
   assert.equal(penguin.state.mood, 'thinking')
-  penguin.emit({ type: 'cancel' })
+  penguin.emit({ type: 'cancel', chatKey: penguin.state.chatKey })
   assert.ok(first.signal.aborted)
   first.wait.resolve('late')
   await tick()
@@ -277,6 +277,7 @@ try {
   assert.ok(legacy.pets.deepseek.running && legacy.pets.deepseek.calm && !legacy.pets.cat.enabled)
   assert.equal(windows.deepseek.state.x, 93)
   assert.equal(windows.deepseek.state.idleMode, 'keep')
+  await set('deepseek', { sharedChat: false })
   windows.deepseek.ask('普通聊天')
   assert.match(windows.deepseek.reply, /还没有选好模型/)
   host.dispose()

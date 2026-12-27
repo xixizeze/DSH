@@ -147,6 +147,11 @@ namespace DshPet {
                 PetFixtures.Check((string)item["type"] == type, "Expected " + type);
                 return item;
             };
+            Action<bool> chatEvent = open => {
+                var packet = expect("chat");
+                PetFixtures.Check((bool)packet["open"] == open && (string)packet["chatKey"] == chatKey,
+                    "Incorrect chat subscription");
+            };
             Action<string, string> turn = (question, reply) => {
                 input.Text = " " + question + " ";
                 Click(send);
@@ -176,6 +181,7 @@ namespace DshPet {
             PetFixtures.Check(flash == signature && hint.Text == reaction && Title.StartsWith(petName),
                 "Wrong character response");
             SetChat(true);
+            chatEvent(true);
             PetFixtures.Check(chat.Visibility == Visibility.Visible && bubble.Visibility == Visibility.Collapsed
                 && Math.Abs(Left + Canvas.GetLeft(handle) - anchorX) < 1
                 && Math.Abs(Top + Canvas.GetTop(handle) - anchorY) < 1, "Opening chat moved the art");
@@ -196,22 +202,27 @@ namespace DshPet {
             Click(send);
             expect("cancel");
             SetChat(false);
+            chatEvent(false);
             const string privateText = "这段回复只能出现在聊天里";
             receive(new { type = "reply", text = privateText, error = true });
             PetFixtures.Check(!busy && chat.Visibility == Visibility.Collapsed
                 && bubble.Visibility == Visibility.Visible && !hint.Text.Contains(privateText),
                 "A collapsed notification exposed the chat reply");
             SetChat(true);
+            chatEvent(true);
             input.Text = "未发送的草稿";
             Click(clear);
             expect("clear");
             receive(new { type = "clear" });
             PetFixtures.Check(messages.Children.Count == 0 && input.Text == "" && !clear.IsEnabled, "Clear chat");
             SetChat(false);
+            chatEvent(false);
             receive(new { type = "state", sleeping = true, topmost = true, calm = true });
             SetChat(true);
             PetFixtures.Check(!(bool)expect("sleep")["enabled"] && !sleeping && Topmost && calm, "Wake on chat");
+            chatEvent(true);
             SetChat(false);
+            chatEvent(false);
             receive(new { type = "home" });
             var position = expect("position");
             PetFixtures.Check(Convert.ToDouble(position["x"]) == x && Convert.ToDouble(position["y"]) == y,
@@ -256,6 +267,160 @@ namespace DshPet {
             PetFixtures.Check(sleeping && gameUntil == 0 && !CanRelax(), "Game overrode manual sleep");
             receive(new { type = "state", sleeping = false, mood = "working" });
             PetFixtures.Check(!CanRelax() && events.Count == 0, "Game interrupted work or sent input data");
+
+            receive(new { type = "state", mood = "idle", sharedChat = true, chatKey = "shared-a", leader = "科研伙伴" });
+            var snapshot = new { type = "history", chatKey = "shared-a", turns = new object[] {
+                new { transcript = "我们上次说到哪里？", reply = "说到比较不同深度的热响应。" },
+                new { transcript = "再说一遍", reply = "比较", interrupted = true }
+            } };
+            receive(snapshot);
+            PetFixtures.Check(messages.Children.Count == 0, "Hidden chat accepted history");
+            SetChat(true);
+            chatEvent(true);
+            receive(snapshot);
+            receive(snapshot);
+            Func<int, string> message = i => ((TextBox)((Border)messages.Children[i]).Child).Text;
+            PetFixtures.Check(messages.Children.Count == 4 && message(0) == "我们上次说到哪里？" &&
+                message(3).Contains("已中断") && !clear.IsEnabled && clear.Visibility == Visibility.Collapsed &&
+                chatTitle.Text.Contains("共享") && chatTitle.Text.Contains("保存"), "Invalid shared chat header/history");
+            clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PetFixtures.Check(events.Count == 0, "Shared chat exposed a delete action");
+            input.Text = "我下一步该做什么？";
+            input.Select(1,3);
+            receive(snapshot);
+            PetFixtures.Check(input.SelectedText == "下一步", "Refreshing history changed the draft selection");
+            PetFixtures.Render(surface, "pet-shared-" + petId + ".png", 2);
+            Click(send);
+            var ask = expect("ask");
+            PetFixtures.Check((string)ask["chatKey"] == "shared-a" && busy && messages.Children.Count == 5,
+                "Shared question must be bound to its chat");
+            receive(snapshot);
+            receive(new { type = "reply", chatKey = "old", text = privateText });
+            PetFixtures.Check(busy && messages.Children.Count == 5 && message(4) == (string)ask["text"],
+                "Late history/reply lost the pending question");
+            receive(new { type = "reply", chatKey = "shared-a", text = "先画图。" });
+            PetFixtures.Check(!busy && messages.Children.Count == 6, "Shared reply missing");
+            input.Text = "保留这个草稿";
+            receive(new { type = "history", chatKey = "shared-a", turns = new[] {
+                new { transcript = "我下一步该做什么？", reply = "先画图。" }
+            } });
+            PetFixtures.Check(messages.Children.Count == 2 && message(1) == "先画图。" && input.Text == "保留这个草稿",
+                "Shared snapshot did not replace the provisional turn");
+            var read = new { type = "screen-countdown", chatKey = "shared-a", seconds = 3 };
+            var forget = new { type = "forget-screen", chatKey = "shared-a" };
+            var transient = new { type = "reply", chatKey = "shared-a", ephemeral = true, text = privateText };
+            Action beginRead = () => {
+                input.Text = "看一下当前窗口";
+                Click(send);
+                expect("ask");
+                receive(read);
+                PetFixtures.Check(screenHint.Text.StartsWith("3 秒") && screenBanner.Visibility == Visibility.Visible &&
+                    !IsActive && !stopReading.Focusable && !input.CanUndo, "Countdown focus, privacy or visibility");
+            };
+            beginRead();
+            PetFixtures.Render(surface, "pet-countdown-" + petId + ".png", 2);
+            UpdateCountdown(screenDeadline - 1900);
+            PetFixtures.Check(screenHint.Text.StartsWith("2 秒"), "Skipped second countdown step");
+            UpdateCountdown(screenDeadline - 750);
+            PetFixtures.Check(screenHint.Text.StartsWith("1 秒"), "Skipped last countdown step");
+            Click(stopReading);
+            PetFixtures.Check((string)expect("cancel")["chatKey"] == "shared-a" &&
+                screenDeadline == 0 && screenBanner.Visibility == Visibility.Collapsed, "Countdown cancel not sent");
+            receive(new { type = "reply", chatKey = "shared-a", ephemeral = true, text = "" });
+            PetFixtures.Check(messages.Children.Count == 2 && temporary.Count == 0, "Empty reply added a bubble");
+            beginRead();
+            input.Text = "不同的草稿";
+            receive(transient);
+            PetFixtures.Check(screenDeadline == 0 && temporary.Count == 1 && messages.Children.Count == 3 &&
+                temporary[0].Expires - clock.ElapsedMilliseconds <= 120000, "Missing private reply deadline");
+            receive(snapshot);
+            PetFixtures.Check(temporary.Count == 1 && messages.Children.Count == 5 && input.Text == "不同的草稿",
+                "History replaced a transient turn or draft");
+            PetFixtures.Render(surface, "pet-temporary-" + petId + ".png", 2);
+            receive(new { type = "forget-screen", chatKey = "old" });
+            PetFixtures.Check(temporary.Count == 1, "Wrong leader cleared this private turn");
+            beginRead();
+            input.Text = "还在编辑中";
+            receive(forget);
+            PetFixtures.Check(temporary.Count == 0 && screenDeadline > 0 && pendingQuestion != null &&
+                messages.Children.Count == 5 && input.Text == "还在编辑中", "Forget erased the next pending read");
+            UpdateCountdown(screenDeadline);
+            PetFixtures.Check(screenDeadline == 0 && screenHint.Text == "", "Expired countdown stayed visible");
+            long sentAt = clock.ElapsedMilliseconds;
+            receive(new { type = "reply", chatKey = "shared-a", ephemeral = true, text = privateText, expiresInMs = 11000 });
+            long expires = temporary[0].Expires;
+            PetFixtures.Check(expires >= sentAt + 11000 && expires <= clock.ElapsedMilliseconds + 11000,
+                "Host expiration ignored");
+            RemoveTemporary(expires - 1);
+            PetFixtures.Check(temporary.Count == 1, "Private turn expired too early");
+            RemoveTemporary(expires);
+            PetFixtures.Check(temporary.Count == 0 && messages.Children.Count == 4 &&
+                message(0) == "我们上次说到哪里？" && input.Text == "还在编辑中", "Expiry erased a normal turn or draft");
+            beginRead();
+            Click(send);
+            expect("cancel");
+            PetFixtures.Check(screenDeadline == 0, "Main stop did not end countdown");
+            receive(new { type = "reply", chatKey = "shared-a", ephemeral = true, text = "已取消。", expiresInMs = 900000 });
+            PetFixtures.Check(temporary[0].Expires <= clock.ElapsedMilliseconds + 120000, "Exceeded privacy timeout");
+            beginRead();
+            SetChat(false);
+            chatEvent(false);
+            receive(read);
+            receive(transient);
+            PetFixtures.Check(screenDeadline == 0 && temporary.Count == 0 && messages.Children.Count == 0 &&
+                bubble.Visibility == Visibility.Collapsed && !hint.Text.Contains(privateText), "Collapsed read leaked a reply");
+            receive(snapshot);
+            receive(new { type = "reply", chatKey = "shared-a", text = privateText });
+            PetFixtures.Check(messages.Children.Count == 0 && !hint.Text.Contains(privateText),
+                "Collapsed shared conversation retained private text");
+            SetChat(true);
+            chatEvent(true);
+            receive(snapshot);
+            beginRead();
+            receive(new { type = "clear", chatKey = "shared-a" });
+            PetFixtures.Check(screenDeadline == 0 && pendingQuestion == null && messages.Children.Count == 0,
+                "Clear did not reset countdown");
+            beginRead();
+            receive(transient);
+            beginRead();
+            input.Text = "旧主代理的秘密";
+            receive(new { type = "state", sharedChat = true, chatKey = "shared-b", leader = "另一位主代理" });
+            chatEvent(true);
+            receive(snapshot);
+            PetFixtures.Check(messages.Children.Count == 0 && temporary.Count == 0 && screenDeadline == 0 &&
+                input.Text == "" && !input.CanUndo && events.Count == 0,
+                "Changed chat leaked history, draft or subscription");
+            input.Text = "失败重试";
+            Click(send);
+            expect("ask");
+            receive(new { type = "reply", chatKey = "shared-b", text = "生成失败", error = true, retry = true });
+            PetFixtures.Check(!busy && messages.Children.Count == 2 && message(1) == "生成失败" && input.Text == "失败重试",
+                "Shared error lost or unsent message discarded");
+            Click(send);
+            expect("ask");
+            input.Text = "新草稿";
+            receive(new { type = "reply", chatKey = "shared-b", text = "请稍后再发", error = true, retry = true });
+            PetFixtures.Check(!busy && input.Text == "新草稿", "Retry overwrote newer input");
+            input.Text = "切换前";
+            var menu = new ContextMenu();
+            AddChatModeOption(menu);
+            var option = (MenuItem)menu.Items[0];
+            PetFixtures.Check(((string)option.Header).Contains("临时"), "Missing temporary-mode warning");
+            option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var change = expect("sharedChat");
+            PetFixtures.Check(sharedChat && !(bool)change["enabled"] && (string)change["chatKey"] == "shared-b",
+                "Mode switched before host acknowledgement");
+            receive(new { type = "state", sharedChat = false, chatKey = "private" });
+            PetFixtures.Check(!sharedChat && input.Text == "" && messages.Children.Count == 0 &&
+                clear.Visibility == Visibility.Visible && chatTitle.Text.Contains("临时"), "Failed to restore temporary chat");
+            input.Text = "独立问题";
+            Click(send);
+            PetFixtures.Check((string)expect("ask")["chatKey"] == "private", "Missing independent chat key");
+            receive(new { type = "reply", chatKey = "private", text = "独立答复" });
+            PetFixtures.Check(clear.IsEnabled && message(1) == "独立答复", "Independent mode failed");
+            SetChat(false);
+            chatEvent(false);
+            PetFixtures.Check(messages.Children.Count == 2 && events.Count == 0, "Temporary session lost on collapse");
         }
     }
 }

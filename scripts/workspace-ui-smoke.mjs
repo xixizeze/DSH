@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { mkdtemp, rm, mkdir, access, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 
 const temp = await mkdtemp(join(tmpdir(), 'dsh-workspace-ui-'))
@@ -35,7 +36,10 @@ function classify(input) {
 }
 // Exercise the real desktop-pet route and UI without launching a Windows widget.
 let petStarts = 0, petStops = 0
-const petStates = {}, petEvents = {}, petExits = {}, homes = []
+const petStates = {}, petEvents = {}, petExits = {}, petHistories = {}, homes = []
+const widgetQuestion = '从小澜挂件发来的问题'
+const widgetAnswer = '这条回复也会出现在主界面。'
+const releaseWidget = Promise.withResolvers()
 function launchPet(onEvent, onExit) {
   petStarts++
   let id, closed = false
@@ -43,6 +47,7 @@ function launchPet(onEvent, onExit) {
     write(data) {
       if (closed) return
       if (data.type === 'home') homes.push(id)
+      if (data.type === 'history') petHistories[id] = structuredClone(data)
       if (data.type !== 'state') return
       if (!id) {
         id = data.petId
@@ -60,6 +65,7 @@ function launchPet(onEvent, onExit) {
       delete petStates[id]
       delete petEvents[id]
       delete petExits[id]
+      delete petHistories[id]
       queueMicrotask(() => onExit())
     },
   }
@@ -76,11 +82,13 @@ async function observe(mode, signal) {
   return { app: 'Code', background: [], idleSeconds: 0, ...(mode === 'read' ? { text: screenMarker } : {}) }
 }
 const host = createVoiceRoutes({
-    listProviders: () => hasProvider ? [{ id: 'local-test' }] : [], listModels: async () => [{ id: 'test' }],
+    listProviders: () => hasProvider ? [{ id: 'local-test' }] : [], listModels: async () => [{ id: 'test' }, { id: 'second' }],
     async *stream({system, messages}) {
       const screen = JSON.stringify(messages).includes(screenMarker)
       if (screen) screenPrompts++
-      const text = screen ? explanation : system.includes('团队意图判定') ? classify(messages.at(-1).content[0].text)
+      const fromWidget = messages.at(-1)?.content[0].text === widgetQuestion
+      if (fromWidget) await releaseWidget.promise
+      const text = fromWidget ? widgetAnswer : screen ? explanation : system.includes('团队意图判定') ? classify(messages.at(-1).content[0].text)
         : system.includes('任务规划员') ? JSON.stringify({ steps: [
         { member: '小研', input: '梳理实验记录，按样品整理缺陷深度和检测误差。', after: [] },
         { member: '小文', input: '根据实验要点撰写组会汇报，列出结论和下一步建议。', after: [1] },
@@ -91,10 +99,17 @@ const host = createVoiceRoutes({
     },
 }, () => undefined, undefined, {}, launchPet, observe)
 const routes = new Map(host.routes.map(r => [r.path, r.handler]))
+let beforeNextTurn
 const server = createServer((req, res) => {
   if (req.url === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end('<!doctype html><html><meta charset="utf-8"><title>Agent workspace test</title><body style="margin:0;background:#f3f5f7"><div id="app" style="height:100vh"></div><script src="/test.js"></script></body></html>'); return }
   if (req.url === '/test.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles[0].contents); return }
-  const handler = routes.get(req.url.split('?')[0])
+  const path = req.url.split('?')[0]
+  if (path === '/voice-pet/v1/turn' && beforeNextTurn) {
+    const trigger = beforeNextTurn
+    beforeNextTurn = undefined
+    trigger()
+  }
+  const handler = routes.get(path)
   if (handler) void handler(req, res); else res.writeHead(404).end()
 })
 server.listen(0, '127.0.0.1'); await once(server, 'listening')
@@ -110,9 +125,20 @@ try {
   browser = await chromium.launch({ executablePath, headless: true })
   const page = await browser.newPage({ viewport: { width: 1180, height: 900 } })
   const errors = []
+  const modelChanges = []
+  let historyReads = 0
   page.on('pageerror', (error) => errors.push(String(error)))
   page.on('request', req => {
     if (/weixin-bot|wechat|weixin\.qq\.com/i.test(req.url())) errors.push('Unexpected messaging request')
+    const url = new URL(req.url())
+    if (url.pathname.endsWith('/agent') && req.method() === 'GET') {
+      historyReads++
+      if (!url.searchParams.get('agentId') || req.headers()['x-voice-pet-request'] !== 'agent') errors.push('Unscoped history read')
+    }
+    if (url.pathname.endsWith('/desktop-pet') && req.method() === 'POST') {
+      const data = req.postDataJSON()
+      if (data.action === 'chat-model') modelChanges.push(data.model)
+    }
   })
   const noMessaging = async () => {
     assert.doesNotMatch(await page.locator('body').innerText(), /微信|机器人设置|托盘提醒|允许远程派工/)
@@ -262,6 +288,15 @@ try {
   assert.equal(petStarts, 1)
   assert.equal(petStates.deepseek.size, 148)
   assert.equal(petStates.deepseek.model, 'test')
+  const sharedChat = checked => pet.getByRole('checkbox', { name: '共享主代理对话', checked })
+  await sharedChat(true).click()
+  await sharedChat(false).waitFor()
+  await pet.getByText(/独立临时聊天/).waitFor()
+  assert.equal(petStates.deepseek.sharedChat, false)
+  await sharedChat(false).click()
+  await sharedChat(true).waitFor()
+  assert.equal(petStates.deepseek.sharedChat, true)
+  await pet.getByText(/保存在当前主代理的会话中/).waitFor()
   await capture('desktop-pet')
   const idleMode = pet.getByRole('combobox', { name: '空闲行为' })
   const idleMinutes = pet.getByRole('combobox', { name: '空闲时长' })
@@ -323,7 +358,7 @@ try {
   assert.equal(petStates.deepseek.mood, 'idle', 'Previewing must not change the active companion')
   for (const width of [560, 375, 320]) {
     await page.setViewportSize({ width, height: 820 })
-    const overflow = await page.locator('.dvp-vtab-content, .dvp-desktop, .dvp-pet-card, .dvp-pet-tools, .dvp-pet-options, .dvp-pet-idle, .dvp-pet-gallery, .dvp-pose-grid').evaluateAll(nodes =>
+    const overflow = await page.locator('.dvp-vtab-content, .dvp-desktop, .dvp-pet-card, .dvp-pet-tools, .dvp-pet-options, .dvp-pet-idle, .dvp-pet-gallery, .dvp-pose-grid, .dvp-pet-chat').evaluateAll(nodes =>
       nodes.filter(n => n.scrollWidth > n.clientWidth + 2).map(n => n.className))
     assert.deepEqual(overflow, [], 'Desktop pet overflow at ' + width + 'px')
     assert.equal(await page.locator('.dvp-pet-shortcut').getAttribute('aria-label'), '管理桌宠')
@@ -375,6 +410,14 @@ try {
   await companionButton('暂停').click()
   await companionButton('继续').click()
   await companionButton('暂停').waitFor()
+  const goal = companion.getByLabel('临时工作目标', { exact: true })
+  const goalText = '核对实验误差，准备组会汇报'
+  await goal.fill(goalText)
+  await companionButton('设置目标').click()
+  await companionButton('更新目标').waitFor()
+  await companion.locator('.dvp-co-timeline').filter({ hasText: '编程' }).waitFor()
+  assert.equal(await goal.inputValue(), goalText)
+  await capture('work-scene')
   const reads = () => observations.filter(mode => mode === 'read').length
   await companionButton('单次读屏').click()
   await companionButton('取消读屏').click()
@@ -403,6 +446,28 @@ try {
   await companionButton('清除预览').click()
   await preview.waitFor({ state: 'hidden' })
   await companion.getByText(explanation).waitFor({ state: 'hidden' })
+  await setPreference('允许对话中单次读屏', true)
+  await button('关闭').click()
+  await page.locator('.dvp-co-current').filter({ hasText: goalText }).waitFor()
+  const submitRead = async () => {
+    await page.getByLabel('输入消息').fill('帮我看看电脑屏幕，这个报错怎么处理？')
+    await button('发送').click()
+    await page.locator('.dvp-co-switch').waitFor()
+  }
+  await submitRead()
+  await button('取消任务').click()
+  await page.locator('.dvp-co-switch').waitFor({ state: 'hidden' })
+  await submitRead()
+  await capture('work-scene-countdown')
+  await page.locator('.dvp-co-context').filter({ hasText: '查看读屏预览' }).click()
+  await preview.waitFor()
+  assert.equal(await companion.getByLabel('想问主代理什么').inputValue(), '这个报错怎么处理？')
+  assert.equal(reads(), 2, 'Only the second request may capture a new preview')
+  assert.equal(screenPrompts, 1, 'No implicit interpretation of a local preview')
+  await companionButton('清除预览').click()
+  await companionButton('清除目标').click()
+  await companionButton('设置目标').waitFor()
+  assert.equal(await goal.inputValue(), '')
   await setPreference('记录活动小结', false)
   await setPreference('开启陪伴', false)
   assert.equal(petStarts, 5, 'Companion settings must not launch another pet')
@@ -460,24 +525,95 @@ try {
     assert.deepEqual(overflow, [], 'Overflow at ' + width + 'px: ' + overflow.join(','))
   }
   assert.equal(await page.getByRole('alert').count(), 0)
+  // Keep the actual host and framework connected. Only the Windows pipe is simulated.
+  await page.setViewportSize({ width: 1120, height: 860 })
+  await button('管理桌宠').click()
+  const modelSynced = model => page.waitForResponse(response => {
+    const request = response.request()
+    if (!response.ok() || request.method() !== 'POST' || !new URL(request.url()).pathname.endsWith('/desktop-pet')) return false
+    const data = request.postDataJSON()
+    return data.action === 'chat-model' && data.provider === (model ? 'local-test' : '') && data.model === model
+  })
+  const atOpen = modelSynced('test')
+  await toggle('小澜', true)
+  await atOpen
+  await button('模型与思考等级').click()
+  const updated = modelSynced('second')
+  await page.getByRole('combobox', { name: '对话模型', exact: true }).selectOption('second')
+  await updated
+  assert.equal(petStates.deepseek.model, 'second')
+  const writes = modelChanges.length
+  await button('关闭').click()
+  const composer = page.getByLabel('输入消息')
+  const draft = '这是还没有发送的草稿'
+  const planDraft = '  先帮我规划一份报告  '
+  await button('团队协作').click()
+  await composer.fill(planDraft)
+  const transcript = page.locator('.dvp-transcript')
+  const asides = await transcript.locator('.dvp-team-plain').allTextContents()
+  assert.ok(asides.length > 0)
+  const emit = event => petEvents.deepseek({ ...event, chatKey: petStates.deepseek.chatKey })
+  emit({ type: 'chat', open: true })
+  // Reproduce the race deterministically. The pet acquires the turn after the
+  // click but before the host handles the POST, without relying on poll timing.
+  beforeNextTurn = () => emit({ type: 'ask', text: widgetQuestion })
+  const conflict = page.waitForResponse(res => res.status() === 409 && new URL(res.url()).pathname.endsWith('/turn'))
+  await button('生成分工').click()
+  await conflict
+  await transcript.getByRole('alert').filter({ hasText: '挂件正在与主代理对话' }).waitFor()
+  assert.equal(await composer.inputValue(), planDraft)
+  assert.equal(await button('团队协作').getAttribute('aria-pressed'), 'true')
+  assert.equal(await transcript.getByText(planDraft.trim(), { exact: false }).count(), 0, 'Rejected turn must not leave a bubble')
+  await page.getByText('正在回复桌宠消息…', { exact: true }).waitFor()
+  assert.equal(await button('生成分工').isDisabled(), true)
+  await button('团队协作').click()
+  await composer.fill(draft)
+  assert.equal(await button('发送').isDisabled(), true)
+  const previousReads = historyReads
+  releaseWidget.resolve()
+  await transcript.getByText(widgetQuestion, { exact: true }).waitFor()
+  await transcript.getByText(widgetAnswer, { exact: true }).waitFor()
+  await transcript.getByText('来自小澜挂件', { exact: true }).waitFor()
+  assert.equal(await composer.inputValue(), draft)
+  assert.deepEqual(await transcript.locator('.dvp-team-plain').allTextContents(), asides)
+  await page.waitForResponse(res => res.request().method() === 'GET' && new URL(res.url()).pathname.endsWith('/desktop-pet'))
+  assert.equal(historyReads, previousReads + 1, 'An unchanged status poll must not reload history')
+  assert.equal(modelChanges.length, writes, 'Pet status changes must not trigger model writes')
+  await capture('desktop-pet-shared-chat')
+  const followUp = '换到主界面继续刚才的话题'
+  await ask(followUp, '我们接着聊。')
+  for (let i = 0; i < 100 && petHistories.deepseek?.turns.at(-1)?.transcript !== followUp; i++) await delay(25)
+  assert.equal(petHistories.deepseek?.chatKey, petStates.deepseek.chatKey)
+  assert.deepEqual(petHistories.deepseek.turns.slice(-2).map(t => [t.transcript, t.reply]),
+    [[widgetQuestion, widgetAnswer], [followUp, '我们接着聊。']])
+  emit({ type: 'chat', open: false })
+  await button('管理桌宠').click()
+  await toggle('小澜', false)
+  await countPets(0)
+  await button('关闭').click()
+  assert.equal(await page.getByRole('alert').count(), 0)
   // Local pet actions should stay available before DSH has any model configured.
+  assert.ok(modelChanges.length && modelChanges.every(Boolean), 'Loading a model catalog must not clear the choice')
   hasProvider = false
   await page.reload()
   await button('管理桌宠').click()
   await countPets(0)
+  const cleared = modelSynced('')
   await toggle('耄耋', true)
+  await cleared
   await countPets(1)
   await pet.getByText('本地指令', { exact: true }).waitFor()
   assert.equal(petStates.cat.model, '')
   assert.equal(screenPrompts, 1, 'Preview leaked into a later request')
-  assert.equal(reads(), 1, 'Unexpected screen observation')
+  assert.equal(reads(), 2, 'Unexpected screen observation')
   await petButton('专注 25 分钟').click()
   await endFocus.waitFor()
   await toggle('耄耋', false)
   await countPets(0)
   assert.deepEqual(errors, [])
-  console.log('Browser UI passed: profiles, knowledge, desktop pets, idle preferences, companion controls, local preview and explicit interpretation, isolated notes, semantic switching, plan editing, handoff, review, result, dark and narrow layouts. Screenshots in dist/ui-preview/.')
+  console.log('Browser UI passed: profiles, knowledge, desktop pets, shared chat, model changes, idle preferences, companion controls, local preview and explicit interpretation, isolated notes, semantic switching, plan editing, handoff, review, result, dark and narrow layouts. Screenshots in dist/ui-preview/.')
 } finally {
+  releaseWidget.resolve()
   await browser?.close(); host.dispose(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve))
   await rm(probe, { force: true })
   if (prior === undefined) delete process.env.DSH_VOICE_PET_AGENT_PATH; else process.env.DSH_VOICE_PET_AGENT_PATH = prior

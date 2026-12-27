@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  AGENT_PATH, MAX_AGENT_TURNS, MODELS_PATH, PANEL_ID, REASONING_PATH, defaultSpeech, isCloudVoice, isEndpointMode,
+  AGENT_PATH, MODELS_PATH, PANEL_ID, REASONING_PATH, defaultSpeech, isCloudVoice, isEndpointMode,
   isLocalVoice, isSpeechEngine, type AgentState, type ModelCatalog, type ModelOption, type ReasoningOptions,
   type SpeechPreferences, type VoiceReply,
 } from '../shared/contract'
@@ -16,13 +16,14 @@ import { TeamBar, postTeam, useTeam } from './TeamBar'
 import { SettingsDrawer } from './SettingsDrawer'
 import { Markdown } from './Markdown'
 import { Icon, PetArt } from './PetArt'
-import { CompanionShortcut, CompanionTip, useCompanion } from './Companion'
+import { CompanionShortcut, CompanionTip, ScreenCountdown, useCompanion } from './Companion'
 import { PetShortcut, useDesktopPet } from './DesktopPet'
+import { PET_NAMES } from '../shared/desktop-pet'
 
 type Phase = 'idle' | 'opening' | ContinuousPhase
 
 type Session = { controller: AbortController } & (
-  | { kind: 'manual'; audio?: VoiceAudio; finishing: boolean }
+  | { kind: 'manual'; audio?: VoiceAudio; finishing: boolean; screenPending?: boolean }
   | { kind: 'continuous' }
 )
 
@@ -138,9 +139,66 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
 
   const provider = catalog?.provider ?? ''
   const companion = useCompanion(catalog?.agentId, provider, model)
+  const [screenDeadline, setScreenDeadline] = useState(0)
+  const screenId = companion.view?.screen?.id
+  const previousScreen = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const old = previousScreen.current
+    previousScreen.current = screenId
+    // A new answer can arrive before its preview refresh. Only retire the
+    // previously displayed preview, leaving the new answer and team asides alone.
+    if (old && old !== screenId) setAsides(turns => turns.filter(turn => turn.aside?.screenId !== old))
+  }, [screenId])
   const pet = useDesktopPet(catalog?.agentId, provider, model,
     phase === 'speaking' ? 'speaking' : phase === 'processing' ? 'thinking'
-    : phase === 'recording' || phase === 'listening' ? 'listening' : 'idle')
+    : phase === 'recording' || phase === 'listening' ? 'listening' : 'idle',
+    !!catalog && !loading && !catalogError)
+  const agentId = catalog?.agentId
+  const agent = catalog?.agent
+  const chatVersion = pet.view?.chatVersion
+  const chatBusy = !!pet.view?.chatBusy
+  const canRefresh = !loading && !agentBusy && (phase === 'idle' || phase === 'listening')
+  const historyRequest = useRef<AbortController | null>(null)
+  const synced = useRef<{ agentId: string; version: string } | null>(null)
+  const [historyError, setHistoryError] = useState('')
+  useEffect(() => {
+    if (!agentId || !agent || chatVersion === undefined) {
+      synced.current = null
+      setHistoryError('')
+      return
+    }
+    if (!canRefresh || (synced.current?.agentId === agentId && synced.current.version === chatVersion)) return
+    const controller = new AbortController()
+    historyRequest.current = controller
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const refresh = async () => {
+      try {
+        const next = await getJson<AgentState>(AGENT_PATH + '?agentId=' + encodeURIComponent(agentId), {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+          headers: { 'X-Voice-Pet-Request': 'agent' },
+        })
+        if (controller.signal.aborted) return
+        synced.current = { agentId, version: chatVersion }
+        setHistoryError('')
+        if (JSON.stringify(agent.turns) === JSON.stringify(next.turns)) return
+        // Only merge persisted turns into the exact snapshot we read. A new main
+        // reply, owner or reset wins. Drafts and team asides stay in their own state.
+        setCatalog(previous => previous?.agentId === agentId && previous.agent === agent && !controller.signal.aborted
+          ? { ...previous, agent: { ...agent, turns: next.turns } } : previous)
+      } catch (cause) {
+        if (controller.signal.aborted) return
+        if (!retry) retry = setTimeout(refresh, 2000)
+        else setHistoryError('对话同步失败。' + describeError(cause))
+      }
+    }
+    void refresh()
+    return () => {
+      clearTimeout(retry)
+      controller.abort()
+      historyRequest.current = null
+    }
+  }, [agentId, agent, chatVersion, canRefresh])
+
   const reasoningKey = provider && model ? PANEL_ID + ':reasoning:' + JSON.stringify([provider, model]) : ''
   const selection = reasoning?.key === reasoningKey ? reasoning : undefined
   const reasoningEffort = selection?.selected || undefined
@@ -218,6 +276,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     if (active.current !== round) return
     active.current = null
     closeSession(round)
+    setScreenDeadline(0)
+    if (round.kind === 'manual' && round.screenPending) setResult(undefined)
     setContinuous(false)
     setLevel(0)
     onActiveChange(false)
@@ -226,6 +286,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   }
 
   function open(round: Session) {
+    historyRequest.current?.abort()
     active.current = round
     setContinuous(round.kind === 'continuous')
     onActiveChange(true)
@@ -251,6 +312,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
     }
     setResult(answer)
     if (answer.turns) {
+      historyRequest.current?.abort()
       const next = answer.turns
       setCatalog((previous) => previous && ({ ...previous, agent: { ...previous.agent, turns: next } }))
     }
@@ -344,13 +406,15 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
 
   async function sendText(command?: string) {
     const text = (command ?? (planning ? '团队协作：' + draft.trim() : draft)).trim()
-    if (!text || disabled || agentBusy || active.current || !ready || !catalog) return
+    if (!text || disabled || agentBusy || chatBusy || active.current || !ready || !catalog) return
     const controller = new AbortController()
     const session: Session = { kind: 'manual', controller, finishing: false }
     open(session)
     setPhase('processing')
     setProgress([])
-    if (!command) { setDraft(''); setPlanning(false) }
+    // A pet may acquire the shared turn between the last poll and this request.
+    // Keep the exact draft and planning mode until the host accepts the turn.
+    let accepted = false
     setNotice('')
     let context: AudioContext | undefined
     try {
@@ -369,6 +433,18 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
         speech: playback ? speech : { ...speech, tts: 'off' }, reasoningEffort,
       }, crypto.randomUUID(), controller.signal, async event => {
         if (active.current !== session) return
+        if (!accepted) {
+          accepted = true
+          if (command === undefined) {
+            setDraft(current => current === draft ? '' : current)
+            setPlanning(false)
+          }
+        }
+        if (event.type === 'screen-countdown') {
+          session.screenPending = true
+          setScreenDeadline(Date.now() + event.seconds * 1000)
+          return
+        }
         if (event.type === 'interaction') interaction(event.request)
         if (event.type === 'preview') setResult({ transcript: text, reply: event.text })
         if (event.type === 'work') setProgress(previous => [...previous, event.detail])
@@ -380,13 +456,20 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           setPhase('speaking')
           await playback.enqueue(event.audio)
         }
-        if (event.type === 'done') acceptAnswer(event.result)
+        if (event.type === 'done') {
+          session.screenPending = false
+          setScreenDeadline(0)
+          acceptAnswer(event.result)
+        }
       })
       if (active.current !== session) return
       acceptAnswer(answer)
       await playback?.finish()
     } catch (cause) {
-      if (active.current === session && !controller.signal.aborted) setError(describeError(cause))
+      if (active.current === session && !controller.signal.aborted) {
+        if (!accepted) setResult(undefined)
+        setError(describeError(cause))
+      }
     } finally {
       void context?.close().catch(() => {})
       complete(session)
@@ -395,6 +478,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
 
   async function updateAgent(action: 'save' | 'reset', persona?: string): Promise<boolean> {
     if (agentBusy || phase !== 'idle' || loading) return false
+    historyRequest.current?.abort()
     setAgentBusy(true)
     setAgentNotice('')
     setError('')
@@ -402,12 +486,13 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
       const agent = await getJson<AgentState>(AGENT_PATH, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Voice-Pet-Request': 'agent' },
-        body: JSON.stringify({ action, persona }),
+        body: JSON.stringify({ action, persona, agentId }),
         signal: AbortSignal.timeout(8000),
       })
       setCatalog((previous) => previous && ({ ...previous, agent }))
       setAsides([])
       void team.refresh()
+      void companion.refresh()
       setResult(undefined)
       setProgress([])
       setNotice('')
@@ -424,6 +509,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
   const status = progress.length && phase === 'processing' ? '原生 Agent 正在工作…'
     : phase === 'listening' && sleeping ? '待机 · 请说“' + team.view?.wakeWord + '”'
     : phase !== 'idle' ? labels[phase] : loading ? '正在读取模型…'
+    : chatBusy ? '正在回复桌宠消息…'
     : readingEffort ? '正在读取思考等级…' : ready ? labels.idle : '请检查设置'
   const controlsDisabled = loading || agentBusy || phase !== 'idle'
   const effortOptions = selection?.options?.efforts ?? []
@@ -475,11 +561,12 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
       </header>
 
       <div className="dvp-chat">
-        {team.view && <TeamBar key={team.view.owner} view={team.view} disabled={!ready || controlsDisabled}
+        {team.view && <TeamBar key={team.view.owner} view={team.view} disabled={!ready || controlsDisabled || chatBusy}
           configure={configureTeam} refresh={team.refresh}
           say={text => void sendText(text)} />}
         <div className="dvp-chat-main">
-        <CompanionTip control={companion} />
+        <CompanionTip control={companion} open={() => openSettings('companion')} />
+        {historyError && <p role="alert" className="dvp-error">{historyError}</p>}
         {pet.actionError && !settingsOpen && <p role="alert" className="dvp-error">桌面挂件 · {pet.actionError}</p>}
         {team.error && <p role="alert" className="dvp-error">{team.error}</p>}
         {projectsOpen && catalog?.agentId && <WorkBar defaultCwd={catalog.defaultCwd} key={catalog.agentId} agentId={catalog.agentId}
@@ -491,10 +578,12 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
           }} />}
         <div className="dvp-transcript" ref={transcriptPane} aria-live="polite">
           {sideTurns()}
-          {(turns ?? []).map((turn, index) => <React.Fragment key={index}>
+          {(turns ?? []).map((turn, index) => <React.Fragment key={turn.id ?? index}>
             <div className="dvp-bubble" data-side="me"><Markdown text={turn.transcript} /></div>
             <div className="dvp-turn-divider" role="presentation" />
-            <div className="dvp-bubble" data-side="pet"><Markdown text={turn.reply} />
+            <div className="dvp-bubble" data-side="pet">
+              {turn.petId && <small className="dvp-pet-origin">来自{PET_NAMES[turn.petId]}挂件</small>}
+              <Markdown text={turn.reply} />
               {turn.interrupted && <small className="dvp-muted">回答已打断，问题已保留</small>}
               {turn.usedClock && <small className="dvp-muted">已查询本机时间</small>}
             </div>
@@ -520,8 +609,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
               <p>直接和我聊，或把一件事交给团队分工。</p>
               <div>
                 {team.view?.members.length ? <>
-                  <button type="button" disabled={controlsDisabled || !ready} onClick={() => void sendText('团队都有谁')}><Icon name="team" />认识团队</button>
-                  <button type="button" disabled={controlsDisabled || !ready} onClick={() => void sendText('团队进度')}><Icon name="tasks" />查看进度</button>
+                  <button type="button" disabled={controlsDisabled || chatBusy || !ready} onClick={() => void sendText('团队都有谁')}><Icon name="team" />认识团队</button>
+                  <button type="button" disabled={controlsDisabled || chatBusy || !ready} onClick={() => void sendText('团队进度')}><Icon name="tasks" />查看进度</button>
                 </> : <button type="button" onClick={configureTeam}><Icon name="team" />添加第一位子代理</button>}
               </div>
             </div>}
@@ -529,6 +618,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
 
         {prompts[0] && catalog?.agentId && <DshPrompt key={prompts[0].nonce} request={prompts[0]}
           agentId={catalog.agentId} close={() => setPrompts(prev => prev.filter(p => p.nonce !== prompts[0].nonce))} />}
+        {screenDeadline > 0 && <ScreenCountdown key={screenDeadline} until={screenDeadline} />}
         <div className="dvp-composer-area">
           {continuous && phase !== 'idle' ? (
             <div className="dvp-voice-bar">
@@ -554,7 +644,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
                   onChange={(event) => setDraft(event.target.value)}
                   placeholder={planning ? '例如，查找文献、整理要点，再做一份组会 PPT' : '发给' + (team.view?.speaker || team.view?.leader || '主代理') + '…'}
                   disabled={controlsDisabled || !ready} />
-                <button className="dvp-primary" type="submit" disabled={controlsDisabled || !ready || !draft.trim()}><Icon name="send" />{planning ? '生成分工' : '发送'}</button>
+                <button className="dvp-primary" type="submit" disabled={controlsDisabled || chatBusy || !ready || !draft.trim()}><Icon name="send" />{planning ? '生成分工' : '发送'}</button>
               </div>
               <div className="dvp-composer-actions">
                 <button type="button" aria-pressed={planning} disabled={controlsDisabled || !ready}
@@ -583,7 +673,7 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
         speech={speech} availability={catalog?.speech} onSpeech={changeSpeech}
         onCredential={(value) => setCatalog((previous) => previous && ({ ...previous, speech: { ...previous.speech, ...value } }))}
         catalog={catalog} provider={provider} model={model}
-        onProvider={(value) => { setLoading(true); setRequested(value) }}
+        onProvider={(value) => { historyRequest.current?.abort(); setLoading(true); setRequested(value) }}
         onModel={setModel}
         efforts={effortOptions.map((option) => ({ id: option.id, label: effortLabel(option) }))}
         effortValue={reasoningEffort ?? ''} effortDefault={dshDefault}
@@ -591,6 +681,8 @@ export function VoiceConversation({ disabled, onActiveChange }: ConversationProp
         agent={catalog?.agent} onAgentSave={(prompt) => updateAgent('save', prompt)}
         workspaceDisabled={disabled || agentBusy || phase !== 'idle'}
         onWorkspaceChanged={() => {
+          historyRequest.current?.abort()
+          setLoading(true)
           void team.refresh()
           setProjectsOpen(false)
           setProgress([])

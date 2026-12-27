@@ -78,13 +78,14 @@ export function createAgent(llm: LlmService, workspace = new AgentWorkspace()) {
     },
     remember(turn: AgentTurn, id = '') { return workspace.remember(turn, id) },
     interrupt(id: string) { return workspace.interrupt(id) },
-    async reply(provider: string, model: string, transcript: string, signal: AbortSignal, reasoningEffort?: string, onText?: (delta: string) => Promise<void>, briefing = '') {
+    async reply(provider: string, model: string, transcript: string, signal: AbortSignal, reasoningEffort?: string, onText?: (delta: string) => Promise<void>, briefing = '', fromWidget = false) {
       await workspace.ready
       signal.throwIfAborted()
       const active = workspace.active
       const prompt = active.persona
       const systemBase = [prompt || defaultInstruction, voiceInstruction,
-        '当前宿主未提供原生工具，不能操作文件。',
+        fromWidget ? '你就是当前主代理，用户正在通过桌面挂件延续同一段对话。用简短纯文本回复。这里不能执行工具、发起任务或批准操作，涉及操作请引导用户回到主窗口。'
+          : '当前宿主未提供原生工具，不能操作文件。',
         '当前本机日期：' + new Intl.DateTimeFormat('zh-CN', { dateStyle: 'full' }).format(new Date()),
         ...(active.turns.some((turn) => turn.interrupted) ? [interruptionInstruction] : [])].join('\n\n') + briefing
       const context = workspace.context(transcript, estimateTokens(systemBase))
@@ -106,6 +107,11 @@ export function createAgent(llm: LlmService, workspace = new AgentWorkspace()) {
       const emit = async (delta: string) => {
         active.usage.output += estimateTokens(delta)
         await onText?.(delta)
+      }
+      if (fromWidget) {
+        const answer = await readReply(llm.stream(options), signal, emit)
+        if (answer.reason === 'tool-calls' || answer.reason === 'max-tokens') throw new Error('Incomplete desktop reply')
+        return { reply: requireText(answer.text), usedClock: false }
       }
       const first = await readReply(llm.stream({ ...options, tools: [clockTool] }), signal, emit)
       if (first.reason !== 'tool-calls') {

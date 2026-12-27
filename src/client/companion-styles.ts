@@ -5,6 +5,12 @@ export const companionStyles = `
 .dvp-co-tip { display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:13px; line-height:1.6; background:var(--tag);
   border-radius:12px; padding:9px 12px; margin:10px 12px 0; }
 .dvp-co-tip span { flex:1 1 160px; }
+.dvp button.dvp-co-context { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:9px 12px 0;
+  min-width:0; padding:6px 10px; border:1px solid var(--line); background:var(--inset); color:var(--teal);
+  font-size:12px; font-weight:550; line-height:1.5; text-align:left; overflow-wrap:anywhere; }
+.dvp-co-current { flex:1 1 160px; min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.dvp-co-time { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.dvp-co-switch { margin:4px 12px 8px; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
 .dvp-co-tip button,.dvp .dvp-companion button { padding:6px 10px; font-size:12px; white-space:normal; max-width:100%; }
 .dvp-companion { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:16px; font-size:13px; line-height:1.55;
   overflow-wrap:anywhere; container-type:inline-size; }
@@ -17,6 +23,15 @@ export const companionStyles = `
 .dvp-companion .dvp-co-hero+section { border-top:0; padding-top:0; }
 .dvp-co-last { background:var(--card); border-radius:10px; padding:8px 10px; }
 .dvp-co-last strong { color:var(--teal); }
+.dvp-co-timeline { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0 0; padding:0; list-style:none; }
+.dvp-co-timeline li { display:inline-flex; align-items:baseline; gap:5px; padding:3px 8px; border-radius:8px;
+  background:var(--card); color:var(--ink); font-size:12px; }
+.dvp-co-timeline time { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+.dvp .dvp-co-goal textarea { min-width:0; min-height:56px; padding:8px 10px; line-height:1.55; }
+.dvp-co-goal .dvp-co-row > span { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.dvp-co-goal .dvp-co-row > span[role=status] { color:var(--ok); }
+.dvp .dvp-co-goal button.dvp-primary { min-width:0; }
+.dvp-co-goal .dvp-co-actions { justify-content:flex-end; margin-left:auto; }
 .dvp-companion section p:not([role]),.dvp-co-check small,.dvp-co-last span { color:var(--muted); font-size:12px; line-height:1.65; }
 .dvp-companion .dvp-co-check { display:flex; gap:9px; align-items:flex-start; cursor:pointer; font-weight:600; }
 .dvp-companion .dvp-co-check input { accent-color:var(--primary); margin:2px 0 0; width:16px; height:16px; flex:none; cursor:pointer; }
@@ -27,6 +42,7 @@ export const companionStyles = `
 .dvp-co-count { padding:9px; background:var(--warn-bg); color:var(--amber); border-radius:8px; }
 .dvp-co-preview { display:grid; gap:9px; grid-template-columns:minmax(0,1fr); }
 .dvp-co-preview button { justify-self:start; }
+.dvp-co-preview .dvp-co-time { color:var(--teal); font-size:12px; }
 .dvp-co-preview pre,.dvp-co-answer { border-radius:9px; padding:10px; color:var(--ink); background:var(--card); margin:0;
   max-height:190px; overflow:auto; font:inherit; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .dvp-co-answer { border-left:3px solid var(--primary); }

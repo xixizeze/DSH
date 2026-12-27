@@ -24,7 +24,7 @@ const toMain = /^(?:请|帮我)?(?:回到|返回|切回|换回|回去找|叫回|
 
 export class Team {
   readonly jobs: TeamJobs
-  onLeader?: (text: string, route: Selection, signal: AbortSignal) => Promise<string | undefined>
+  onLeader?: (text: string, route: Selection, signal: AbortSignal, countdown?: () => Promise<void>) => Promise<string | undefined>
   private owner = ''
   private talking?: string
   private previous?: string
@@ -185,11 +185,12 @@ export class Team {
     return this.answer(reply, member)
   }
 
-  async handle(text: string, id: string, route: Selection, continuous?: string, signal = new AbortController().signal, projectId?: string | null): Promise<LocalAnswer | undefined> {
+  async handle(text: string, id: string, route: Selection, continuous?: string, signal = new AbortController().signal, projectId?: string | null,
+    countdown?: () => Promise<void>): Promise<LocalAnswer | undefined> {
     this.sync()
     const key = spokenKey(text)
     if (id && (this.recent.has(id) || this.jobs.all.some(j => j.id === id || j.plan?.id === id))) return this.answer('这条消息已经处理过了。')
-    const reply = await this.route(text, key, id || randomUUID(), route, continuous, signal, projectId)
+    const reply = await this.route(text, key, id || randomUUID(), route, continuous, signal, projectId, countdown)
     if (reply && id) {
       this.recent.add(id)
       if (this.recent.size > 256) this.recent.delete(this.recent.values().next().value!)
@@ -197,7 +198,8 @@ export class Team {
     return reply
   }
 
-  private async route(text: string, key: string, id: string, route: Selection, continuous: string | undefined, signal: AbortSignal, projectId?: string | null): Promise<LocalAnswer | undefined> {
+  private async route(text: string, key: string, id: string, route: Selection, continuous: string | undefined, signal: AbortSignal, projectId?: string | null,
+    countdown?: () => Promise<void>): Promise<LocalAnswer | undefined> {
     if (this.wakeWord ? key === spokenKey(this.wakeWord) : /^(唤醒主代理|主代理唤醒)$/.test(key)) {
       this.reset()
       this.awakeSession = continuous
@@ -212,7 +214,7 @@ export class Team {
     }
     const current = this.speaker
     if (!current && !this.choosing && this.onLeader) {
-      const local = await this.onLeader(text, route, signal)
+      const local = await this.onLeader(text, route, signal, countdown)
       if (local !== undefined) return this.answer(local)
     }
     // Profile edits mutate members in place. Compare values, not object identity,

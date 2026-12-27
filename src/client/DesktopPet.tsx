@@ -4,11 +4,12 @@ import { PET_IDS, PET_NAMES, PET_PATH, PET_IDLE_MINUTES, PET_IDLE_MODES, XIAOLAN
 import { getJson, describeError } from './panel-api'
 
 type Mood = 'idle' | 'listening' | 'thinking' | 'speaking'
-type Options = Partial<Pick<PetView, 'enabled' | 'size' | 'topmost' | 'calm' | 'reminders' | 'sleeping' | 'idleMode' | 'idleMinutes'>>
+type Options = Partial<Pick<PetView, 'enabled' | 'size' | 'topmost' | 'calm' | 'reminders' | 'sleeping' | 'idleMode' | 'idleMinutes' | 'sharedChat'>>
 type Command = ({ action: 'settings'; petId: PetId; provider?: string; model?: string } & Options)
   | { action: 'select' | 'home'; petId: PetId }
   | { action: 'focus'; petId: PetId; enabled: boolean }
   | { action: 'activity'; mood: Mood }
+  | { action: 'chat-model'; provider: string; model: string }
 
 function request(path: string, controller: AbortController, command?: Command) {
   const headers = { 'X-Voice-Pet-Request': 'desktop-pet' }
@@ -20,12 +21,13 @@ function request(path: string, controller: AbortController, command?: Command) {
   })
 }
 
-export function useDesktopPet(agentId: string | undefined, provider: string, model: string, mood: Mood) {
+export function useDesktopPet(agentId: string | undefined, provider: string, model: string, mood: Mood, catalogReady: boolean) {
   const path = agentId ? PET_PATH + '?agentId=' + encodeURIComponent(agentId) : ''
   const [snapshot, setSnapshot] = useState<{ path: string; view: PetOverview }>()
   const view = snapshot?.path === path ? snapshot.view : undefined
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
+  const [modelError, setModelError] = useState('')
   const [busy, setBusy] = useState(false)
   const active = useRef<{ controller: AbortController; writing: boolean } | null>(null)
   const sync = useCallback(async (command?: Command) => {
@@ -63,7 +65,8 @@ export function useDesktopPet(agentId: string | undefined, provider: string, mod
 
   // All three windows share one poll, including for changes from native menus.
   const running = PET_IDS.filter(id => view?.pets[id].running)
-  const interval = running.some(id => view?.pets[id].focusSeconds) ? 1000 : running.length ? 3000 : 10000
+  const shared = running.filter(id => view?.pets[id].sharedChat).join(',')
+  const interval = shared || running.some(id => view?.pets[id].focusSeconds) ? 1000 : running.length ? 3000 : 10000
   useEffect(() => {
     if (!path) return
     const refresh = () => { if (!document.hidden) void sync() }
@@ -76,6 +79,28 @@ export function useDesktopPet(agentId: string | undefined, provider: string, mod
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [path, interval, sync])
+
+  // Only a change in ownership, shared windows or model selection requires a write.
+  // The regular poll owns the snapshot. A late POST response must not roll it back.
+  const lastSelection = useRef('')
+  const selectedProvider = provider && model ? provider : ''
+  const selectedModel = provider && model ? model : ''
+  useEffect(() => {
+    setModelError('')
+    if (!path || !shared) { lastSelection.current = ''; return }
+    // Only a successfully loaded, empty catalog may explicitly clear the selection.
+    if (!catalogReady) return
+    const key = JSON.stringify([path, shared, selectedProvider, selectedModel])
+    if (lastSelection.current === key) return
+    lastSelection.current = ''
+    const controller = new AbortController()
+    void request(path, controller, { action: 'chat-model', provider: selectedProvider, model: selectedModel }).then(() => {
+      if (!controller.signal.aborted) lastSelection.current = key
+    }).catch(cause => {
+      if (!controller.signal.aborted) setModelError('挂件聊天模型同步失败。' + describeError(cause))
+    })
+    return () => controller.abort()
+  }, [path, shared, catalogReady, selectedProvider, selectedModel])
 
   // Activity expires on the host. Never send audio, the transcript or conversation data.
   const lastActive = useRef('')
@@ -91,13 +116,12 @@ export function useDesktopPet(agentId: string | undefined, provider: string, mod
     return () => { clearInterval(timer); controller.abort() }
   }, [path, recipients, mood])
 
-  const selection = provider && model ? { provider, model } : { provider: '', model: '' }
   const settings = (petId: PetId, options: Options) => sync({ action: 'settings', petId, ...options,
-    ...(options.enabled ? selection : {}) })
+    ...(options.enabled && catalogReady ? { provider: selectedProvider, model: selectedModel } : {}) })
   const failed = PET_IDS.find(id => view?.pets[id].enabled && !view.pets[id].running && view.pets[id].error)
   return { view, running, busy, model, settings, sync,
-    actionError: actionError || (failed && view?.pets[failed].error),
-    error: actionError || error || (view && view.pets[view.selected].error) }
+    actionError: actionError || modelError || (failed && view?.pets[failed].error),
+    error: actionError || modelError || error || (view && view.pets[view.selected].error) }
 }
 
 type Controls = ReturnType<typeof useDesktopPet>
@@ -163,7 +187,7 @@ function XiaolanGallery() {
 function PetOptions({ pet, petId, view }: { pet: Controls; petId: PetId; view: PetView }) {
   const { busy, settings, sync } = pet
   const name = PET_NAMES[petId]
-  const chatModel = view.enabled ? view.model : pet.model
+  const chatModel = view.sharedChat ? pet.model || view.model : view.enabled ? view.model : pet.model
   const [size, setSize] = useState<number>()
   const [showGallery, setShowGallery] = useState(false)
   const focused = !!view.focusSeconds
@@ -225,10 +249,18 @@ function PetOptions({ pet, petId, view }: { pet: Controls; petId: PetId; view: P
     <p className="dvp-muted">拖动换位置，单击摸摸，双击聊天，右键可以让{name}{profiles[petId].trick}。团队提醒只弹一次，专注时会延后。</p>
     <div className="dvp-pet-chat">
       <strong>挂件聊天</strong><span>{chatModel || '本地指令'}</span>
+      <label className="dvp-pet-share">
+        <input type="checkbox" checked={view.sharedChat} disabled={busy || pet.view?.chatBusy}
+          onChange={e => void settings(petId, { sharedChat: e.currentTarget.checked })} />
+        共享主代理对话
+      </label>
+      <p className="dvp-muted">{view.sharedChat
+        ? '和主界面接着聊，消息保存在当前主代理的会话中。模型跟随主界面，首次连接或主界面未打开时使用挂件保存的模型。'
+        : '独立临时聊天。' + name + '只在内存中保留最近 6 轮模型对话，隐藏挂件或切换主代理后清空。'}</p>
       {!chatModel && <p className="dvp-muted">未选模型也能打开桌宠。双击后输入“你是谁”“开始专注”或“团队进度”试试。</p>}
-      {view.enabled && pet.model && view.model !== pet.model &&
+      {!view.sharedChat && view.enabled && pet.model && view.model !== pet.model &&
         <p className="dvp-muted">隐藏后重新显示{name}，即可切换到当前选择的模型。</p>}
-      <p className="dvp-muted">每只桌宠单独记住最近 6 轮模型对话。仅限文字聊天，不调用工具，也不会打开麦克风。</p>
+      <p className="dvp-muted">挂件只接收文字，不调用工具，也不会打开麦克风。</p>
     </div>
   </div>
 }

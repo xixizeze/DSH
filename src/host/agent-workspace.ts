@@ -165,6 +165,9 @@ export class AgentWorkspace {
   libraries: Library[] = []
   error = ''
   revision = 0
+  // Changes to settings and automatic memory maintenance need no chat refresh.
+  private chatRevision = uuid()
+  get chatVersion() { return this.activeId + '/' + this.chatRevision }
   indexing = false
   distilling = false
   private llm?: LlmComplete
@@ -268,6 +271,7 @@ export class AgentWorkspace {
       await atomic(file, turns)
     }
     p.conversationKey = uuid()
+    this.chatRevision = uuid()
     p.turns = []; p.summary = ''; p.summaryThrough = 0; p.digestThrough = 0
     p.usage = freshUsage(p.windowTokens, p.reserveTokens)
     this.reindexHistory(p)
@@ -291,6 +295,7 @@ export class AgentWorkspace {
     this.lastModel = { provider, model }
   }
   remember(turn: AgentTurn, id: string) {
+    this.chatRevision = uuid()
     const p = this.active
     const previous = p.turns.find((t) => t.id === id)
     if (previous) { Object.assign(previous, turn); this.reindexHistory(p) }
@@ -327,6 +332,7 @@ export class AgentWorkspace {
     const turn = this.active.turns.find((t) => t.id === id)
     if (!turn) return false
     turn.interrupted = true
+    this.chatRevision = uuid()
     void this.save()
     return true
   }

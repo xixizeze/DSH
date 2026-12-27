@@ -201,20 +201,66 @@ namespace DshGlance {
         // desktop screenshot, even if the application cannot render its surface.
         public string Read(IntPtr window, Func<bool> stillAllowed) {
             Rect client;
+            int owner;
             SetProcessDpiAwarenessContext(new IntPtr(-4));
-            if (!GetClientRect(window, out client) || client.Right < 64 || client.Bottom < 48 ||
+            if (GetWindowThreadProcessId(window, out owner) == 0 || owner <= 0 ||
+                !GetClientRect(window, out client) || client.Right < 64 || client.Bottom < 48 ||
                 (long)client.Right * client.Bottom > 16000000) return null;
-            using (var image = new Bitmap(client.Right, client.Bottom, PixelFormat.Format32bppRgb)) {
-                using (var g = Graphics.FromImage(image)) {
-                    var dc = g.GetHdc();
-                    try {
-                        // PW_CLIENTONLY | PW_RENDERFULLCONTENT. A host timeout also bounds hung windows.
-                        if (!stillAllowed() || !PrintWindow(window, dc, 3)) return null;
-                    } finally { g.ReleaseHdc(dc); }
+            return ReadClient(window, client.Right, client.Bottom, delegate {
+                int current;
+                return stillAllowed() && GetWindowThreadProcessId(window, out current) != 0 && current == owner;
+            }, PrintWindow, Recognize);
+        }
+
+        // PW_RENDERFULLCONTENT can return a uniform frame, or paint only a
+        // narrow, solid stripe where the window touches the monitor edge.
+        // Require a complete stripe, never a threshold based on dark pixels.
+        static bool BlankClient(Bitmap image) {
+            int center = image.GetPixel(image.Width / 2, image.Height / 2).ToArgb() & 0x00ffffff;
+            var bits = image.LockBits(new Rectangle(0, 0, image.Width, image.Height), ImageLockMode.ReadOnly, image.PixelFormat);
+            try {
+                var row = new int[image.Width];
+                int stripe = -1, count = 0, xMin = bits.Width, xMax = 0, yMin = bits.Height, yMax = 0;
+                for (int y = 0; y < bits.Height; y++) {
+                    Marshal.Copy(IntPtr.Add(bits.Scan0, y * bits.Stride), row, 0, row.Length);
+                    for (int x = 0; x < bits.Width; x++) {
+                        int rgb = row[x] & 0x00ffffff;
+                        if (rgb == center) continue;
+                        if (x >= 2 && x < bits.Width - 2 && y >= 2 && y < bits.Height - 2) return false;
+                        if (stripe >= 0 && stripe != rgb) return false;
+                        stripe = rgb;
+                        count++;
+                        xMin = Math.Min(xMin, x); xMax = Math.Max(xMax, x);
+                        yMin = Math.Min(yMin, y); yMax = Math.Max(yMax, y);
+                    }
                 }
-                if (!stillAllowed()) return null;
-                return Recognize(image);
+                if (count == 0) return true;
+                int width = xMax - xMin + 1, height = yMax - yMin + 1;
+                return count == width * height &&
+                    ((width <= 2 && height == bits.Height && (xMin == 0 || xMax == bits.Width - 1)) ||
+                     (height <= 2 && width == bits.Width && (yMin == 0 || yMax == bits.Height - 1)));
+            } finally { image.UnlockBits(bits); }
+        }
+
+        internal static string ReadClient(IntPtr window, int width, int height, Func<bool> stillAllowed,
+            Func<IntPtr, IntPtr, uint, bool> print, Func<Bitmap, string> recognize) {
+            // PW_CLIENTONLY | PW_RENDERFULLCONTENT, then PW_CLIENTONLY on the same HWND.
+            // Never repeat OCR, including on an empty result or a private page.
+            foreach (uint flags in new uint[] { 3, 1 }) {
+                using (var image = new Bitmap(width, height, PixelFormat.Format32bppRgb)) {
+                    bool rendered;
+                    using (var g = Graphics.FromImage(image)) {
+                        var dc = g.GetHdc();
+                        try {
+                            if (!stillAllowed()) return null;
+                            rendered = print(window, dc, flags);
+                        } finally { g.ReleaseHdc(dc); }
+                    }
+                    if (!stillAllowed()) return null;
+                    if (!BlankClient(image)) return rendered ? recognize(image) : null;
+                }
             }
+            return null;
         }
 
         internal static string Recognize(Bitmap image) {

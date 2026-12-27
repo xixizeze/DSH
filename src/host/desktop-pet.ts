@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,15 +9,16 @@ import { PET_IDS, PET_NAMES, PET_IDLE_MINUTES, PET_IDLE_MODES, XIAOLAN_POSES,
 import { pending, spokenKey, statusLabels } from '../shared/team'
 import { atomic, type AgentWorkspace, type LlmComplete } from './agent-workspace'
 import { acceptLocal, query, readJson, sendJson, type RouteHandler } from './http'
+import type { AgentTurn } from '../shared/contract'
 import type { TeamJobs } from './team-jobs'
 
 type Packet = Record<string, unknown>
 type Pipe = { write(data: Packet): void; close(): void }
 export type PetLauncher = (onEvent: (data: Packet) => void, onExit: () => void) => Pipe
 type Preferences = Omit<PetView, 'error' | 'running' | 'focusSeconds'> & { provider: string; x?: number; y?: number }
-const defaults: Preferences = { enabled: false, size: 148, calm: false, topmost: true, reminders: true,
+const defaults: Preferences = { sharedChat: true, enabled: false, size: 148, calm: false, topmost: true, reminders: true,
   provider: '', model: '', sleeping: false, idleMode: 'keep', idleMinutes: 3 }
-const flags = ['enabled', 'calm', 'topmost', 'reminders', 'sleeping'] as const
+const flags = ['enabled', 'sharedChat', 'calm', 'topmost', 'reminders', 'sleeping'] as const
 const validPosition = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 100000
 const validName = (v: unknown): v is string => typeof v === 'string' && v.length <= 512 && !/[\r\n\0]/.test(v)
 
@@ -107,7 +109,30 @@ const characters: Record<PetId, { persona: string; introduction: string; focus: 
   },
 }
 
-// Runtime state belongs to one window. Only prefs are persisted.
+interface SharedChat {
+  busy(): boolean
+  validModel(provider: string, model: string): boolean
+  companion(provider: string, model: string, input: string, signal: AbortSignal, countdown: () => Promise<void>):
+    Promise<{text: string; expiresInMs?: number} | undefined>
+  reply(provider: string, model: string, text: string, signal: AbortSignal): Promise<string>
+}
+
+// Fit a recent snapshot in PetHost's 131072-character JSON line, including escaping.
+// Project the two visible messages only, never internal fields, references or tools.
+function visibleHistory(turns: AgentTurn[]) {
+  const result: AgentTurn[] = []
+  let left = 128_000
+  const limit = (s: string) => s.length <= 8000 ? s : s.slice(0, 8000) + '…（全文见主窗口）'
+  for (const t of turns.slice(-40).reverse()) {
+    const turn = { transcript: limit(t.transcript), reply: limit(t.reply), interrupted: t.interrupted === true }
+    left -= JSON.stringify(turn).length + 1
+    if (left < 0) break
+    result.unshift(turn)
+  }
+  return result
+}
+
+// Only the independent mode holds a temporary local chat.
 class Companion {
   prefs = { ...defaults }
   pipe?: Pipe
@@ -118,6 +143,10 @@ class Companion {
   focusEnd = 0
   error?: string
   turn?: AbortController
+  temporary = false
+  chatKey = randomUUID()
+  expanded = false
+  displayed = ''
   history: { question: string; answer: string }[] = []
 
   constructor(readonly id: PetId) {}
@@ -138,8 +167,12 @@ class Companion {
   clear() {
     this.turn?.abort()
     this.turn = undefined
+    this.temporary = false
     this.history = []
-    this.pipe?.write({ type: 'clear' })
+    this.pipe?.write({ type: 'clear', chatKey: this.chatKey })
+    this.chatKey = randomUUID()
+    this.expanded = false
+    this.displayed = ''
     // A submission may be crossing the pipe as the leader changes. Always
     // acknowledge the idle input state even if both leaders share a name.
     this.lastState = ''
@@ -152,7 +185,7 @@ class Companion {
   stop() {
     const pipe = this.pipe
     this.pipe = undefined
-    this.started = false
+    this.started = this.expanded = false
     this.finishStart?.()
     this.starting = undefined
     this.focusEnd = 0
@@ -160,10 +193,10 @@ class Companion {
     pipe?.close()
   }
 
-  update(leader: string, mood: string, focusSeconds: number) {
-    const { size, calm, topmost, sleeping, idleMode, idleMinutes, model, x, y } = this.prefs
+  update(leader: string, mood: string, focusSeconds: number, model: string) {
+    const { size, calm, topmost, sleeping, idleMode, idleMinutes, sharedChat, x, y } = this.prefs
     const state = { type: 'state', petId: this.id, size, calm, topmost, sleeping, focusSeconds, model, mood,
-      leader, idleMode, idleMinutes, busy: !!this.turn }
+      leader, sharedChat, chatKey: this.chatKey, idleMode, idleMinutes, busy: !!this.turn }
     const serialized = JSON.stringify(state)
     if (serialized === this.lastState) return
     const first = this.lastState === undefined
@@ -186,6 +219,22 @@ export class DesktopPet {
   private deferred = false
   private saving = Promise.resolve()
   private saveError?: string
+  private chosenModel?: { owner: string; provider: string; model: string }
+  shared?: SharedChat
+
+  sharedBusy() { return this.all.some(pet => pet.prefs.sharedChat && !!pet.turn) }
+
+  private modelFor(pet: Companion) {
+    return pet.prefs.sharedChat && this.chosenModel?.owner === this.workspace.activeId ? this.chosenModel : pet.prefs
+  }
+
+  private sendHistory(pet: Companion) {
+    const version = this.workspace.chatVersion
+    if (!pet.prefs.sharedChat || !pet.expanded || !pet.started || pet.turn ||
+      this.owner !== this.workspace.activeId || pet.displayed === version) return
+    pet.pipe?.write({ type: 'history', chatKey: pet.chatKey, turns: visibleHistory(this.workspace.active.turns) })
+    pet.displayed = version
+  }
 
   constructor(private workspace: AgentWorkspace, private jobs: TeamJobs, private complete: LlmComplete,
     private launcher: PetLauncher = launch, private clock: () => number = Date.now) {
@@ -221,11 +270,13 @@ export class DesktopPet {
 
   private snapshot(): PetOverview {
     const now = this.clock()
-    return { selected: this.selected, pets: perPet(id => {
-      const view = this.pets[id].snapshot(now)
-      view.error ??= this.saveError
-      return view
-    }) }
+    return { chatVersion: this.workspace.chatVersion, chatBusy: this.sharedBusy(),
+      selected: this.selected, pets: perPet(id => {
+        const view = this.pets[id].snapshot(now)
+        view.model = this.modelFor(this.pets[id]).model
+        view.error ??= this.saveError
+        return view
+      }) }
   }
 
   private start(pet: Companion) {
@@ -269,7 +320,8 @@ export class DesktopPet {
     else if (!pet.pipe) this.start(pet)
     else {
       if (pet.prefs.sleeping) pet.focusEnd = 0
-      if (pet.prefs.model !== before.model || pet.prefs.provider !== before.provider) pet.clear()
+      if (pet.prefs.sharedChat !== before.sharedChat || pet.prefs.model !== before.model ||
+        pet.prefs.provider !== before.provider) pet.clear()
     }
     this.sync()
     return this.save()
@@ -282,7 +334,18 @@ export class DesktopPet {
       return
     }
     if (!pet.started) return
+    if (['chat', 'sharedChat', 'ask', 'clear', 'cancel'].includes(String(data.type)) &&
+      (data.chatKey !== pet.chatKey || this.owner !== this.workspace.activeId)) return
     switch (data.type) {
+      case 'chat':
+        if (typeof data.open !== 'boolean') break
+        pet.expanded = data.open
+        pet.displayed = ''
+        if (data.open) this.sendHistory(pet)
+        break
+      case 'sharedChat':
+        if (typeof data.enabled === 'boolean') void this.change(pet, { sharedChat: data.enabled })
+        break
       case 'hide': void this.change(pet, { enabled: false }); break
       case 'position':
         if (!validPosition(data.x) || !validPosition(data.y)) break
@@ -294,13 +357,17 @@ export class DesktopPet {
       case 'sleep': case 'topmost':
         if (typeof data.enabled === 'boolean') void this.change(pet, { [data.type === 'sleep' ? 'sleeping' : 'topmost']: data.enabled })
         break
-      case 'clear': pet.clear(); this.sync(); break
+      case 'clear':
+        if (!pet.prefs.sharedChat) { pet.clear(); this.sync() }
+        break
       case 'ask': if (typeof data.text === 'string') void this.ask(pet, data.text.trim()); break
       case 'cancel':
         if (pet.turn) {
           pet.turn.abort()
           pet.turn = undefined
-          pet.pipe?.write({ type: 'reply', text: '停下来啦。想换个话题也可以。' })
+          pet.pipe?.write({ type: 'reply', chatKey: pet.chatKey, ...(pet.temporary
+            ? { ephemeral: true, text: '已停止。' } : { text: '停下来啦。想换个话题也可以。' }) })
+          pet.temporary = false
           this.sync()
         }
         break
@@ -310,6 +377,11 @@ export class DesktopPet {
   clear() {
     for (const pet of this.all) pet.clear()
     this.sync()
+  }
+
+  forgetScreen() {
+    for (const pet of this.all) if (pet.started && pet.prefs.sharedChat)
+      pet.pipe?.write({ type: 'forget-screen', chatKey: pet.chatKey })
   }
 
   isQuiet(): boolean {
@@ -337,6 +409,7 @@ export class DesktopPet {
   sync() {
     if (this.stopped) return
     const active = this.all.filter(pet => pet.pipe)
+    if (!active.some(pet => pet.prefs.sharedChat)) this.chosenModel = undefined
     if (!active.length) {
       clearInterval(this.timer)
       this.timer = undefined
@@ -374,7 +447,8 @@ export class DesktopPet {
       const mood = pet.prefs.sleeping ? 'sleep' : pet.turn ? 'thinking' :
         this.activity.until > now && this.activity.mood !== 'idle' ? this.activity.mood :
         seconds ? 'focus' : waiting.length ? 'attention' : working ? 'working' : 'idle'
-      pet.update(leader.name, mood, seconds)
+      pet.update(leader.name, mood, seconds, this.modelFor(pet).model)
+      this.sendHistory(pet)
     }
     const eligible = active.filter(pet => !pet.prefs.sleeping && pet.prefs.reminders)
     const speaker = eligible.find(pet => pet.id === this.selected) ?? eligible[0]
@@ -422,16 +496,53 @@ export class DesktopPet {
 
   private async ask(pet: Companion, input: string) {
     if (this.owner !== this.workspace.activeId) { this.sync(); return }
-    if (pet.turn) return
+    const { sharedChat } = pet.prefs
+    if (pet.turn || (sharedChat && !pet.expanded)) return
+    const reply = (text: string, error = false, retry = false, expiresInMs?: number) =>
+      pet.pipe?.write({ type: 'reply', chatKey: pet.chatKey, text: sharedChat && !pet.expanded ? '' : text,
+        error, ...(retry ? { retry } : {}), ...(pet.temporary ? { ephemeral: true, expiresInMs } : {}) })
+    if (sharedChat && (this.sharedBusy() || this.shared?.busy())) {
+      reply('主代理正在回复另一条消息，请稍后再发。', true, true)
+      return
+    }
     this.sync()
     const owner = this.owner, controller = pet.turn = new AbortController()
-    const { provider, model } = pet.prefs
-    const active = () => pet.turn === controller && owner === this.workspace.activeId && pet.pipe
+    const conversation = this.workspace.active.conversationKey
+    const { provider, model } = this.modelFor(pet)
+    const active = () => pet.turn === controller && owner === this.workspace.activeId &&
+      this.workspace.active.conversationKey === conversation && pet.pipe
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)])
     try {
       if (!input || input.length > 2000) throw Error()
-      let text = this.local(pet, input)
+      let text = sharedChat && model && /^(你是谁|你叫什么(名字)?|自我介绍)$/.test(spokenKey(input))
+        ? undefined : this.local(pet, input)
+      if (!text && sharedChat && this.shared) {
+        pet.temporary = true
+        this.sync()
+        const result = await this.shared.companion(provider, model, input, signal, async () => {
+          if (!active() || !pet.expanded) throw Error()
+          pet.pipe?.write({ type: 'screen-countdown', chatKey: pet.chatKey, seconds: 3 })
+        })
+        if (!active()) return
+        signal.throwIfAborted()
+        if (result) {
+          reply(result.text, false, false, result.expiresInMs)
+          return
+        }
+        pet.temporary = false
+      }
       if (!text && !model) text = '还没有选好模型。请在 DSH 选择模型后重新显示' + PET_NAMES[pet.id] + '。也可以先发“帮助”。'
+      if (!text && sharedChat) {
+        if (!this.shared) throw Error()
+        this.sync()
+        const answer = await this.shared.reply(provider, model, input, signal)
+        signal.throwIfAborted()
+        if (!active() || !answer.trim()) return
+        // Commit once, only after a complete response for this live chat.
+        this.workspace.remember({ transcript: input, reply: answer, petId: pet.id }, randomUUID())
+        await this.workspace.flush()
+        text = answer
+      }
       if (!text) {
         this.sync()
         const leader = this.workspace.active
@@ -445,12 +556,12 @@ export class DesktopPet {
         if (!text) throw Error()
         if (active()) pet.history = [...pet.history, { question: input.slice(0, 800), answer: text.slice(0, 1200) }].slice(-6)
       }
-      if (active()) pet.pipe!.write({ type: 'reply', text })
+      if (active()) reply(text)
     } catch {
-      if (active()) pet.pipe!.write({ type: 'reply', error: true, text: signal.aborted ? '等得有点久，请再试一次。' :
-        '刚才没能接上对话，请检查 DSH 的模型和网络。' })
+      if (active()) reply(signal.aborted ? '等得有点久，请再试一次。' :
+        '刚才没能接上对话，请检查 DSH 的模型和网络。', true)
     } finally {
-      if (pet.turn === controller) { pet.turn = undefined; this.sync() }
+      if (pet.turn === controller) { pet.turn = undefined; pet.temporary = false; this.sync() }
     }
   }
 
@@ -458,7 +569,11 @@ export class DesktopPet {
     const id = data.petId === undefined ? this.selected : data.petId
     if (!validId(id)) throw Error()
     const pet = this.pets[id]
-    if (data.action === 'select') {
+    if (data.action === 'chat-model') {
+      if (!validName(data.model) || !validName(data.provider) || !!data.model !== !!data.provider) throw Error()
+      if (data.model && !this.shared?.validModel(data.provider, data.model)) throw Error()
+      this.chosenModel = { owner: this.workspace.activeId, provider: data.provider, model: data.model }
+    } else if (data.action === 'select') {
       this.selected = id
       await this.save()
     } else if (data.action === 'settings') {

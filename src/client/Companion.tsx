@@ -4,6 +4,7 @@ import { describeError, getJson } from './panel-api'
 import { DesktopTidy } from './DesktopTidy'
 
 const headers = { 'X-Voice-Pet-Request': 'companion', 'Content-Type': 'application/json' }
+const previewMs = 120_000
 const labels = { off: '已关闭', paused: '已暂停', waiting: '等待采样', active: '陪伴中', idle: '暂时离开', blocked: '已跳过当前窗口', error: '未能读取应用' }
 const clock = (at: number) => new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 const duration = (seconds: number) => {
@@ -53,9 +54,16 @@ export function useCompanion(agentId: string | undefined, provider: string, mode
     if (!view?.screen) return
     const key = view.screen.id
     const timer = setTimeout(() => setState(v => v?.screen?.id === key ? { ...v, screen: undefined, answer: undefined } : v),
-      Math.max(0, view.screen.at + 120000 - Date.now()))
+      Math.max(0, view.screen.at + previewMs - Date.now()))
     return () => clearTimeout(timer)
   }, [view?.screen?.id])
+  useEffect(() => {
+    const until = view?.scene?.until
+    if (!until) return
+    const timer = setTimeout(() => setState(v => v?.scene?.until === until
+      ? { ...v, scene: { recent: v.scene.recent } } : v), Math.max(0, until - Date.now()))
+    return () => clearTimeout(timer)
+  }, [view?.scene?.until])
 
   const send = useCallback(async (action: string, args?: Record<string, unknown>) => {
     if (!agentId || owner.current !== agentId || pending.current) return
@@ -103,14 +111,102 @@ export function CompanionShortcut({ control, open }: { control: Controller; open
   </button>
 }
 
-export function CompanionTip({ control }: { control: Controller }) {
-  const { view, busy, send } = control
-  if (!view?.tip) return null
-  return <div className="dvp-co-tip">
-    <span role="status">{view.tip.text}</span>
-    <button type="button" disabled={!!busy} onClick={() => void send('pause')}>暂停陪伴</button>
-    <button type="button" disabled={!!busy} onClick={() => void send('dismiss')}>收起</button>
+// Only the indicator re-renders each second. Use elapsed wall time in case the
+// webview is suspended while the user switches to the target application.
+function useRemaining(until: number) {
+  const remaining = () => Math.max(0, Math.ceil((until - Date.now()) / 1000))
+  const [seconds, setSeconds] = useState(remaining)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      const next = remaining()
+      setSeconds(next)
+      if (next) timer = setTimeout(tick, Math.min(1000, until - Date.now()))
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [until])
+  return seconds
+}
+
+function PreviewTime({ at }: { at: number }) {
+  const seconds = useRemaining(at + previewMs)
+  return <span className="dvp-co-time">剩余 {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
+}
+
+export function ScreenCountdown({ until }: { until: number }) {
+  const seconds = useRemaining(until)
+  if (!seconds) return null
+  return <div className="dvp-co-count dvp-co-switch" role="status">
+    {seconds} 秒后读取前台窗口，请切到目标应用。点「取消任务」可停止。
   </div>
+}
+
+export function CompanionTip({ control, open }: { control: Controller; open(): void }) {
+  const { view, busy, send, disconnected } = control
+  if (!view?.options.enabled || view.status === 'paused' || disconnected) return null
+  const goal = view.scene?.goal
+  return <>
+    {(goal || view.screen) && <button type="button" className="dvp-co-context" onClick={open} aria-haspopup="dialog">
+      {goal && <span className="dvp-co-current">当前目标 · {goal}</span>}
+      {view.screen && <span>{view.answer ? '可追问刚才的屏幕' : '查看读屏预览'} · <PreviewTime key={view.screen.id} at={view.screen.at} /></span>}
+    </button>}
+    {view.tip && <div className="dvp-co-tip">
+      <span role="status">{view.tip.text}</span>
+      <button type="button" disabled={!!busy} onClick={() => void send('pause')}>暂停陪伴</button>
+      <button type="button" disabled={!!busy} onClick={() => void send('dismiss')}>收起</button>
+    </div>}
+  </>
+}
+
+function ScreenPreview({ screen, answer, control, lock }: {
+  screen: NonNullable<CompanionView['screen']>; answer?: string; control: Controller; lock: boolean
+}) {
+  const { busy, send, provider, model } = control
+  const [question, setQuestion] = useState(screen.question ?? '')
+  return <div className="dvp-co-preview">
+    <div className="dvp-co-row"><strong>{screen.app} · {clock(screen.at)}</strong>
+      <PreviewTime key={screen.id} at={screen.at} />
+      <button type="button" disabled={lock} onClick={() => void send('forget-screen')}>清除预览</button>
+    </div>
+    <pre>{screen.text}</pre>
+    <input type="text" aria-label="想问主代理什么" value={question} maxLength={500} disabled={lock}
+      onChange={e => setQuestion(e.target.value)} placeholder="想问什么？例如，这个报错怎么解决？" />
+    <p>确认后将上面的文字和问题发送给 {model ? provider + ' / ' + model : '所选模型'}。不会调用工具或写入对话记忆。</p>
+    <button type="button" disabled={lock || !model || !provider} className="dvp-primary"
+      onClick={() => void send('explain', { id: screen.id, provider, model, question })}>
+      {busy === 'explain' ? '正在解读…' : '交给主代理解读'}</button>
+    {answer && <>
+      <div role="status" className="dvp-co-answer">{answer}</div>
+      <p>2 分钟内用同一模型问“刚才屏幕里的报错怎么处理？”，会再次提供预览文字。紧接着问“那下一步呢”只沿用上次解读。普通聊天不会附带读屏内容。</p>
+    </>}
+  </div>
+}
+
+function GoalEditor({ control, locked }: { control: Controller; locked: boolean }) {
+  const { view, send } = control
+  const scene = view?.scene
+  const goal = scene?.goal || ''
+  const [draft, setDraft] = useState(goal)
+  const changed = !!draft.trim() && draft.trim() !== goal
+  return <section className="dvp-co-goal">
+    <div className="dvp-co-row">
+      <h4>临时工作目标</h4>
+      {goal && scene?.until && <span role="status">目标生效至 {clock(scene.until)}</span>}
+    </div>
+    <textarea rows={2} aria-label="临时工作目标" maxLength={200} value={draft} disabled={locked}
+      placeholder="例如，今天先核对论文图表，再整理组会汇报"
+      onChange={event => setDraft(event.currentTarget.value)} />
+    <p>设置后，即使关闭活动共享，主代理和共享挂件也会把目标交给对话模型。插件仅在内存保留，最长 2 小时。暂停、切换主代理或开启新对话会清除目标。</p>
+    <div className="dvp-co-row">
+      <span>{draft.length} / 200</span>
+      <div className="dvp-co-actions">
+        {goal && <button type="button" disabled={locked} onClick={() => void send('goal', { goal: '' })}>清除目标</button>}
+        <button type="button" className="dvp-primary" disabled={locked || !changed}
+          onClick={() => void send('goal', { goal: draft.trim() })}>{goal ? '更新目标' : '设置目标'}</button>
+      </div>
+    </div>
+  </section>
 }
 
 function Day({ day, today }: { day: ActivityDay; today: boolean }) {
@@ -125,14 +221,12 @@ function Day({ day, today }: { day: ActivityDay; today: boolean }) {
 }
 
 export function CompanionPanel({ control, disabled }: { control: Controller; disabled: boolean }) {
-  const { view, busy, refresh, send, change, provider, model, error, disconnected } = control
+  const { view, busy, refresh, send, change, error, disconnected } = control
   const [count, setCount] = useState(0)
   const deadline = useRef(0)
-  const [question, setQuestion] = useState('')
   const [confirm, setConfirm] = useState(false)
   const live = !!view?.options.enabled && view.status !== 'paused' && !disconnected
   useEffect(() => { void refresh() }, [refresh])
-  useEffect(() => { setQuestion('') }, [view?.screen?.id])
   useEffect(() => {
     if (!live || busy) { setCount(0); return }
     if (!count) return
@@ -146,6 +240,7 @@ export function CompanionPanel({ control, disabled }: { control: Controller; dis
   }, [count, send, live, busy])
   if (!view) return <p className="dvp-muted">{disconnected ? '连接中断，正在重试…' : '正在读取陪伴设置…'}</p>
   const { options, last, days, status, screen, answer } = view
+  const recent = view.scene?.recent ?? []
   const lock = !!busy || !!count
   const toggle = (label: string, field: 'enabled' | 'background' | 'journal' | 'share' | 'voiceRead' | 'voiceExplain', hint?: string) =>
     <label className="dvp-co-check">
@@ -171,11 +266,23 @@ export function CompanionPanel({ control, disabled }: { control: Controller; dis
           <span>{clock(last.at)} 记录</span></div>
         {!!last.background.length && <p>后台打开了 {last.background.join('、')}</p>}
       </div>}
+      {!!recent.length && <div className="dvp-co-recent">
+        <p>最近 15 分钟 · {options.share ? '主代理可参考' : '仅在本机显示'}</p>
+        <ol className="dvp-co-timeline" aria-label="最近活动类别">
+          {recent.map(({ at, category }, i) => <li key={at + '-' + i}>
+            <time dateTime={new Date(at).toISOString()}>{clock(at)}</time>{category}
+          </li>)}
+        </ol>
+      </div>}
       {status === 'blocked' && <p>已跳过 DSH、受保护或暂不可用的窗口。</p>}
       {status === 'error' && <p>无法读取前台应用，将在下个周期重试。</p>}
       {options.enabled && <p>{status === 'paused' ? '暂停期间不查看应用或读屏，重启后仍会暂停。' : '问问主代理“我现在在做什么？”或说“暂停陪伴”。'}</p>}
+      {options.enabled && toggle('允许主代理参考活动', 'share',
+        '对话时可结合近期应用类别、时长和已开启的今日小结。问“我想做什么”时，模型还会参考最近最多 4 条主对话中的提问。不会自动读屏。')}
     </section>
     {disconnected && <p role="alert" className="dvp-error">暂时无法连接，观察可能仍在运行。请重新连接或退出 DSH。</p>}
+    {options.enabled && status !== 'paused' &&
+      <GoalEditor key={view.scene?.goal ?? ''} control={control} locked={!live || lock} />}
     {options.enabled && <section>
       <div className="dvp-co-grid">
         <label>观察间隔<select value={options.seconds} disabled={lock} onChange={e => change({ seconds: +e.target.value as CompanionOptions['seconds'] })}>
@@ -197,22 +304,10 @@ export function CompanionPanel({ control, disabled }: { control: Controller; dis
       </div>
       {count ? <p role="status" className="dvp-co-count">{count} 秒后读取前台窗口，现在切到目标应用。请避开私人信息。</p>
         : <p>点击后有 3 秒切到目标窗口。Windows 在本机识别文字，截图不落盘，预览保留 2 分钟。请避开敏感内容。</p>}
-      {screen && <div className="dvp-co-preview">
-        <div className="dvp-co-row"><strong>{screen.app} · {clock(screen.at)}</strong>
-          <button type="button" disabled={lock} onClick={() => void send('forget-screen')}>清除预览</button>
-        </div>
-        <pre>{screen.text}</pre>
-        <input type="text" aria-label="想问主代理什么" value={question} maxLength={500} disabled={lock}
-          onChange={e => setQuestion(e.target.value)} placeholder="想问什么？例如，这个报错怎么解决？" />
-        <p>确认后将上面的文字和问题发送给 {model ? provider + ' / ' + model : '所选模型'}。不会调用工具或写入对话记忆。</p>
-        <button type="button" disabled={lock || !model || !provider} className="dvp-primary"
-          onClick={() => void send('explain', { id: screen.id, provider, model, question })}>
-          {busy === 'explain' ? '正在解读…' : '交给主代理解读'}</button>
-        {answer && <div role="status" className="dvp-co-answer">{answer}</div>}
-      </div>}
+      {screen && <ScreenPreview key={screen.id} screen={screen} answer={answer} control={control} lock={lock} />}
       {error && <p role="alert" className="dvp-error">{error}</p>}
       {options.enabled && <>
-        {toggle('允许对话中单次读屏', 'voiceRead', '对主代理说“帮我看看屏幕”时立即读取前台窗口，默认只在这里预览。')}
+        {toggle('允许对话中单次读屏', 'voiceRead', '在主窗口或共享挂件输入“看看屏幕，我在干什么”，有 3 秒切到目标窗口。连续语音会立即读取。默认只在这里预览。')}
         {options.voiceRead && toggle('收到读屏口令后直接解读', 'voiceExplain',
           '识别文字直接发给当前模型，云端播报会收到回答。说“帮我看看屏幕，只在本机预览”可跳过这次解读。')}
       </>}
@@ -228,8 +323,6 @@ export function CompanionPanel({ control, disabled }: { control: Controller; dis
         '本机按天保留近 7 天的类别和估算时长。仅统计连续的相同应用，跳过空闲和中断。关闭记录后仍可清空。')}
       {days.map(day => <Day key={day.date} day={day} today={day.date === view.today} />)}
       {options.journal && live && !days.length && <p>正在积累第一段记录，稍后可以问“今天都做了什么？”</p>}
-      {options.enabled && toggle('允许主代理参考活动', 'share',
-        '正常对话时把最近的类别、持续时长和已开启的今日小结交给主模型。不会附带应用名称或读屏文字。')}
     </section>}
     <DesktopTidy agentId={view.owner} disabled={disabled || lock || disconnected} />
   </div>

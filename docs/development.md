@@ -1,5 +1,20 @@
 # 开发手册
 
+## 0.22.0 连续工作场景和单次读屏追问
+
+- `src/host/work-scene.ts` 在内存中保留最近 15 分钟最多六次应用类别记录。相邻同类合并，时间表示最近一次采样。定时任务不抓取屏幕，不调用模型。分享活动需要单独启用。主动设置的临时目标限 200 字，两小时后失效，没有写入陪伴配置。
+- 当用户主动询问工作意图且允许参考活动时，`Companion.inferTask` 可取本次陪伴最近半小时最多四条有效主对话输入，每条最多 280 字。推断使用无工具的模型请求，失败时退回本地类别说明。普通对话只追加经授权的活动背景与目标，模型仍可能在回答中提及这些内容。
+- 主窗文字和共享挂件的明确读屏口令触发 `screen-countdown`。宿主等待 3 秒，取消、超时或撤销权限会终止读取。连续语音仍立即读取。Windows 的 `PrintWindow` 首次返回纯色或仅在一条边留下宽度不超过两像素的完整纯色条时，重新核对同一窗口的访问条件，再只用 `PW_CLIENTONLY` 重试一次。只执行一次文字识别，绝不截取整个桌面。
+- 本机预览只保留两分钟，追问不延长有效时间。解读后，以同一模型明确追问刚才的画面可复用 OCR 原文。紧接着的简短追问只复用上轮问答。读屏路径不调用原生工具，临时结果不写入工作区。共享挂件用 `ephemeral` 标识临时问答，根据 `expiresInMs`、`forget-screen` 或折叠清理。主窗口按 `screenId` 清除相应旁白。
+- `npm run smoke:scene` 覆盖跨窗口、取消后重试、隐私和主代理隔离。`npm run smoke:companion` 使用自建离屏测试窗验证真实 Windows 绘制和 OCR，不读取用户应用。
+
+## 0.21.1 主代理与挂件共享对话
+
+- 每只挂件的 `sharedChat` 默认开启。主窗口选定模型后通过 `chat-model` 同步选择。共享问答复用当前主代理的上下文、人格、记忆与知识库，成功后带 `petId` 写入同一份历史。独立聊天仍按每只挂件临时保留 6 轮，切换模式不迁移临时内容。两种挂件模式都不提供工具。
+- `desktop-pet` 只返回聊天版本和忙碌状态等元数据。主窗口检测到版本变化后，通过带有当前 `agentId` 和专用请求头的 `GET /voice-pet/v1/agent` 刷新历史。主窗口与共享挂件互斥，冲突时保留输入草稿。
+- 挂件每次展开后以当前 `chatKey` 订阅可见问答。宿主只向订阅窗口发送最近最多 40 轮，单条正文最多 8000 字符，整份快照留在管道长度限制内。换主代理、重置或切换模式后更换键并清除旧内容。收起窗口停止接收正文。
+- 已有的 DSH 原生会话自行记录主窗口消息。再次从主窗口提问时，补充最近 20 轮内最多 4 轮共享挂件问答作为只读参考。独立聊天、临时旁白与子代理私聊不会作为共享记录补入，历史内容不代表工具授权。
+
 ## 0.21.0 陪伴模式、桌宠休闲与快捷方式整理
 
 ### 陪伴与单次读屏
@@ -222,7 +237,7 @@
 
 右侧「人格提示词」可设置一份人格。保存时清空当前对话，下一轮使用新提示词。留空保存可恢复默认人格。点击「开启新对话」只清空最近对话。
 
-- 人格保存在 DSH 数据目录下的 `dsh-voice-pet/agent.json`。最近 6 轮转写和回复只保存在当前 Host 内存，退出 DSH 后清空。
+- 主代理的人格和对话随工作区档案保存。主窗口和共享挂件可以在重启后继续聊天，独立挂件的临时问答只保存在内存中。
 - `src/host/agent.ts` 组装人格、近期对话和本轮转写，再经 `ctx.llm.stream` 发给当前模型。模型需要当前日期或时间时，可调用一次 `get_local_time`。插件读取本机系统时间，将结果交回模型组织回复，面板会标注已查询本机时间。
 - 切换本机或云端语音引擎可继续同一段对话。对话模型会收到人格、相关轮次文本以及需要使用的工具结果。云端 ASR 和 TTS 各自处理本轮录音与待播报文本。
 
@@ -253,9 +268,11 @@ npm run smoke -- --speech
 | `npm run setup:models` | 下载约 310 MB 的两个官方模型归档，逐个验证 SHA-256 后解包到 `%USERPROFILE%\.dsh\dsh-voice-pet\models`。执行需要 Python 和 curl，模型安装后可重复运行 |
 | `npm run typecheck` | 检查 TypeScript |
 | `npm run build` | 生成宿主、前端、语音与知识库工作进程、麦克风模块、桌宠程序和 `glance.exe` |
+| `npm run smoke:scene` | 模拟应用切换、用户工作意图、跨窗口读屏与追问，以及过期、取消和重置 |
 | `npm run smoke:companion` | 用模拟窗口、活动和模型检查陪伴设置、隐私过滤、读屏与活动记录。单独运行 `node scripts/build-glance.mjs --test` 检查 Windows 助手 |
 | `npm run smoke:tidy` | 在临时目录检查只读预览、多选、重放、主代理隔离、文件改动、联接、同名冲突和重启后撤销 |
 | `npm run smoke:pet` | 验证挂件离屏绘制、空闲行为、管道交互、设置恢复、专注与提醒 |
+| `npm run smoke:shared-chat` | 模拟多挂件及原生会话，验证双向上下文、独立聊天、折叠、并发、取消、切换主代理和重启恢复 |
 | `npm run smoke:team` | 模拟 DSH 和模型，检查语义交接、并行任务、旧版数据隔离、授权和取消。运行 `node scripts/team-smoke.mjs --speech` 验证本机播报 |
 | `npm run smoke:ui` | 在无头浏览器中验证团队设置、语义切换、桌宠图鉴和窄屏布局 |
 | `npm run smoke` | 检查本机路由、静音检测、分段转写、思考等级、轮次取消、语音协议、人格、时间工具和客户端加载，运行前先构建 |
@@ -314,7 +331,7 @@ npm run check
 npm pack
 npm run smoke:package
 $dshCli = 'F:\DeepseekHarnessWindows\resources\runtime\cli\bin\dsh.cmd'
-$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.21.0.tgz').Path
+$pluginPackage = (Resolve-Path -LiteralPath '.\dsh-voice-pet-0.22.0.tgz').Path
 & $dshCli plugin --profile desktop add $pluginPackage --ignore-scripts
 ~~~
 

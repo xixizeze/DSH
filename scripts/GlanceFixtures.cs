@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
+using System.Windows.Forms;
 
 namespace DshGlance {
     static class GlanceFixtures {
@@ -53,7 +55,93 @@ namespace DshGlance {
                 !result.ContainsKey("text") && !((IEnumerable<string>)result["background"]).Any(), "Must suppress private data");
         }
 
+        // Script the render results, but exercise the production pixel check,
+        // window guards, exact PrintWindow flags and one-pass OCR policy.
+        static void CaptureCase(string first, int stopAt, int attempts, int expectedOcr, string ocrText) {
+            var window = new IntPtr(7);
+            int checks = 0, prints = 0, reads = 0;
+            var result = Desktop.ReadClient(window, 96, 64, () => ++checks != stopAt, (h, dc, flags) => {
+                prints++;
+                Check(h == window && flags == (prints == 1 ? 3u : 1u), "Only retry the original client area");
+                using (var g = Graphics.FromHdc(dc)) {
+                    g.Clear(first == "white" ? Color.White : Color.Black);
+                    if (prints == 1 && first == "edge") g.FillRectangle(Brushes.White, 0, 0, 1, 64);
+                    if (prints == 1 && first == "bottom") g.FillRectangle(Brushes.White, 0, 62, 96, 2);
+                    if ((prints == 2 && first != "both blank") || first == "partial" || first == "content")
+                        g.FillRectangle(Brushes.Red, 95, 63, 1, 1);
+                }
+                return prints == 2 || (first != "failed" && first != "partial");
+            }, image => {
+                reads++;
+                Check(image.GetPixel(95, 63).R == 255, "Blank capture reached OCR");
+                return ocrText;
+            });
+            Check(prints == attempts && reads == expectedOcr && result == (reads == 1 ? ocrText : null),
+                "Unexpected capture or OCR retry: " + first + ", privacy check " + stopAt);
+        }
+
+        // PrintWindow skips invisible HWNDs. Keep our synthetic form completely
+        // outside the virtual desktop, without activation or a taskbar button.
+        sealed class Synthetic : Form {
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+            [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+            [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after,
+                int x, int y, int width, int height, uint flags);
+            protected override CreateParams CreateParams {
+                get {
+                    var p = base.CreateParams;
+                    p.ExStyle = (p.ExStyle | 0x08000080) & ~0x40000; // NOACTIVATE, TOOLWINDOW
+                    return p;
+                }
+            }
+            protected override void WndProc(ref Message message) {
+                if ((message.Msg == 0x317 || message.Msg == 0x318) && message.WParam != IntPtr.Zero) {
+                    using (var g = Graphics.FromHdc(message.WParam)) DrawSample(g);
+                    message.Result = new IntPtr(1);
+                    return;
+                }
+                base.WndProc(ref message);
+            }
+            protected override void OnPaint(PaintEventArgs e) { DrawSample(e.Graphics); }
+            void DrawSample(Graphics g) {
+                using (var font = new Font("Arial", 44, FontStyle.Bold)) {
+                    g.Clear(Color.White);
+                    g.DrawString("DESKTOP 7392", font, Brushes.Black, 18, 18);
+                }
+            }
+            public void Verify() {
+                FormBorderStyle = FormBorderStyle.None;
+                ClientSize = new Size(640, 125);
+                StartPosition = FormStartPosition.Manual;
+                int left = SystemInformation.VirtualScreen.Left - 1024;
+                Location = new Point(left, 0);
+                var handle = Handle;
+                Check(SetWindowPos(handle, new IntPtr(1), left, 0, 640, 125, 0x50), "Cannot show offscreen test HWND");
+                Refresh();
+                int owner;
+                using (var process = System.Diagnostics.Process.GetCurrentProcess()) owner = process.Id;
+                Func<bool> ownWindow = delegate {
+                    int pid;
+                    return handle != IntPtr.Zero && MonitorFromWindow(handle, 0) == IntPtr.Zero &&
+                        GetWindowThreadProcessId(handle, out pid) != 0 && pid == owner;
+                };
+                Check(ownWindow(), "Invalid test window");
+                int checks = 0;
+                var text = new Desktop().Read(handle, () => { checks++; return ownWindow(); });
+                Check(ownWindow() && text != null && text.Replace(" ", "").Contains("7392"),
+                    "PrintWindow and OCR failed on the offscreen test window");
+                Check(checks == 2 || checks == 4, "Missing before/after capture guards");
+                Console.WriteLine("PrintWindow and Windows OCR passed on a synthetic HWND ({0} attempt(s)).", checks / 2);
+            }
+        }
+
         static void Main() {
+            foreach (var first in new[] { "black", "white", "failed", "edge", "bottom" }) CaptureCase(first, 0, 2, 1, "text");
+            CaptureCase("both blank", 0, 2, 0, null);
+            CaptureCase("partial", 0, 1, 0, null);
+            CaptureCase("content", 0, 1, 1, null);
+            CaptureCase("content", 0, 1, 1, "密码");
+            for (int stop = 1; stop <= 4; stop++) CaptureCase("black", stop, stop / 2, 0, null);
             var mock = new Fake();
             Block(Glance.Sample("title", mock));
             Block(Glance.Sample("bogus", mock));
@@ -112,6 +200,14 @@ namespace DshGlance {
                 else {
                     Check(text.Replace(" ", "").Contains("2026"), "Cannot read synthetic text");
                     Console.WriteLine("Windows OCR passed on synthetic bitmap.");
+                    try {
+                        using (var fixture = new Synthetic()) fixture.Verify();
+                    } catch (Exception error) {
+                        for (; error != null; error = error.InnerException)
+                            Console.Error.WriteLine(error.GetType().Name + ": " + error.Message);
+                        Environment.ExitCode = 1;
+                        return;
+                    }
                 }
             }
             Console.WriteLine("Glance fixtures passed: consent modes, filtering, limits, stale windows and errors.");

@@ -70,10 +70,30 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
   let busy = false
   let settingAgent = false
   const companion = new Companion(workspace, complete,
-    () => busy || settingAgent || recognizing || !!announcing || work.busy() || pet.isQuiet(),
+    () => busy || settingAgent || recognizing || !!announcing || work.busy() || pet.sharedBusy() || pet.isQuiet(),
     text => pet.nudge(text), validModel, observer)
-  team.onLeader = (text, route, signal) => companion.handle(text, route, signal)
-  const management = createWorkspaceRoutes(workspace, () => work.busy() || busy || settingAgent || recognizing || online.active(),
+  companion.onForget = () => pet.forgetScreen()
+  pet.shared = {
+    busy: () => busy || settingAgent || work.busy(),
+    validModel,
+    async companion(provider, model, input, signal, countdown) {
+      const text = await companion.handle(input, { provider, model }, signal, countdown)
+      if (text !== undefined) {
+        cachedDraft = undefined
+        return { text, expiresInMs: companion.remaining }
+      }
+    },
+    async reply(provider, model, text, signal) {
+      if (!validModel(provider, model)) throw new Error('当前未选定有效模型。')
+      cachedDraft = undefined
+      workspace.noteModel(provider, model)
+      const result = await agent.reply(provider, model, text, signal, undefined, undefined,
+        team.jobs.briefing() + companion.briefing(), true)
+      return result.reply
+    },
+  }
+  team.onLeader = (text, route, signal, countdown) => companion.handle(text, route, signal, countdown)
+  const management = createWorkspaceRoutes(workspace, () => work.busy() || pet.sharedBusy() || busy || settingAgent || recognizing || online.active(),
     (value) => { settingAgent = value; cachedDraft = undefined; if (!value) { team.sync(); pet.sync(); void companion.sync() } })
 
   const teamRoute = team.routeHandler(async (text, data) => {
@@ -222,8 +242,8 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       return
     }
 
-    if (busy || settingAgent || work.busy()) {
-      sendJson(response, 409, { error: '已有一轮语音对话正在处理。' })
+    if (busy || settingAgent || work.busy() || pet.sharedBusy()) {
+      sendJson(response, 409, { error: pet.sharedBusy() ? '挂件正在与主代理对话，请稍后再发。' : '已有一轮语音对话正在处理。' })
       return
     }
 
@@ -341,14 +361,29 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }, signal, event => {
           if (!streaming && event.type === 'interaction') throw new Error('当前请求不支持交互。')
           if (streaming && !response.destroyed && !signal.aborted) response.write(JSON.stringify(event) + '\n')
-        }, briefing())
+        }, briefing(), !workId)
       // Only final user utterances can route work. Do not speculate with a private assignment.
+      const beginStream = () => {
+        if (response.headersSent) return
+        response.writeHead(200, {
+          'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store',
+          'X-Accel-Buffering': 'no',
+        })
+        response.flushHeaders()
+      }
+      const continuous = params.get('continuous') || undefined
+      const countdown = fromText && !continuous ? async () => {
+        if (!streaming) return
+        beginStream()
+        await writeEvent(response, { type: 'screen-countdown', seconds: 3 }, signal)
+      } : undefined
       const aside = !workId && !draft ? await team.handle(result.transcript, turnId,
-        { provider, model, reasoningEffort }, params.get('continuous') || undefined, signal, projectId) : undefined
+        { provider, model, reasoningEffort }, continuous, signal, projectId, countdown) : undefined
       signal.throwIfAborted()
       if (aside) {
         result.id = turnId
-        result.aside = { speaker: aside.speaker, sleeping: aside.sleeping }
+        result.aside = { speaker: aside.speaker, sleeping: aside.sleeping,
+          ...(companion.answerMatches(aside.reply) ? { screenId: companion.screenId } : {}) }
         if (aside.sleeping && !aside.reply) result.transcript = ''
         if (aside.member) {
           settings.localVoice = aside.member.localVoice
@@ -390,11 +425,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         localAnswer = { reply, usedClock: false }
       }
       if (streaming) {
-        response.writeHead(200, {
-          'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store',
-          'X-Accel-Buffering': 'no',
-        })
-        response.flushHeaders()
+        beginStream()
         output = new StreamingSpeech(settings.tts === 'off' ? async () => {} : async (text) => {
           signal.throwIfAborted()
           const audio = settings.tts === 'deepseek' && key
@@ -493,6 +524,7 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
       response.off('close', onClose)
       currentTurn = undefined
       busy = false
+      if (!draft && !workId) pet.sync()
     }
   }
 
@@ -566,17 +598,30 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
     // Generation can finish while buffered audio is still playing in the client.
     const interrupted = !!id && agent.interrupt(id)
     if (active || interrupted) cachedDraft = undefined
+    if (interrupted) pet.sync()
     sendJson(response, 200, { cancelled: active || interrupted })
   }
 
   const updateAgent: RouteHandler = async (request, response) => {
+    if (request.method === 'GET') {
+      if (!acceptLocal(request, response, 'GET')) return
+      if (request.headers['x-voice-pet-request'] !== 'agent') return sendJson(response, 415, { error: '无效的对话请求。' })
+      try {
+        await workspace.ready
+        const owner = query(request).get('agentId')
+        if (!owner || owner !== workspace.activeId) return sendJson(response, 412, { error: '主代理已切换，请刷新。' })
+        const state = await agent.state()
+        if (owner !== workspace.activeId) return sendJson(response, 412, { error: '主代理已切换，请刷新。' })
+        return sendJson(response, 200, state)
+      } catch { return sendJson(response, 503, { error: '无法读取对话。' }) }
+    }
     if (!acceptLocal(request, response, 'POST')) return
     if (request.headers['x-voice-pet-request'] !== 'agent'
       || request.headers['content-type'] !== 'application/json') {
       sendJson(response, 415, { error: 'Agent 设置请求格式无效。' })
       return
     }
-    if (busy || settingAgent || work.busy()) {
+    if (busy || settingAgent || work.busy() || pet.sharedBusy()) {
       sendJson(response, 409, { error: '请在本轮处理结束后再修改人格或开启新对话。' })
       return
     }
@@ -590,11 +635,13 @@ export function createVoiceRoutes(llm: LlmService, credentials: () => Credential
         sendJson(response, 400, { error: 'Agent 设置格式无效。' })
         return
       }
-      if (body.action === 'reset') { await agent.reset(); team.reset(); pet.clear(); companion.forgetScreen() }
+      if ('agentId' in body && body.agentId !== workspace.activeId)
+        return sendJson(response, 412, { error: '主代理已切换，请刷新。' })
+      if (body.action === 'reset') { await agent.reset(); team.reset(); pet.clear(); companion.forgetScene() }
       else if (body.action === 'save' && 'persona' in body && typeof body.persona === 'string'
         && body.persona.length <= MAX_PERSONA_CHARS) {
         await agent.save(body.persona.trim())
-        pet.clear(); companion.forgetScreen()
+        pet.clear(); companion.forgetScene()
       } else {
         sendJson(response, 400, { error: '人格提示词过长或操作无效。' })
         return

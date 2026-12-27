@@ -12,11 +12,14 @@ export const PET_IDLE_MODES = { keep: '保持原样', nap: '打个盹', play: '�
 export const PET_IDLE_MINUTES = [1, 3, 5, 10, 15]
 
 export interface PetOverview {
+  chatVersion: string
+  chatBusy: boolean
   selected: PetId
   pets: Record<PetId, PetView>
 }
 
 export interface PetView {
+  sharedChat: boolean
   enabled: boolean
   running: boolean
   size: number
